@@ -12,13 +12,14 @@
 //      получить половину старых и половину новых данных. Поэтому доступ
 //      только через мьютекс: get() отдаёт копию целиком, modify() меняет
 //      под замком.
-//    - Копия маленькая (около сотни байт), копировать дёшево. Читатель
+//    - Копия около килобайта, копировать раз в секунду дёшево. Читатель
 //      работает со своей копией и никого не держит.
 //    - Экрану не нужно знать про датчики, датчикам — про экран: они
 //      связаны только через эту структуру.
 //
 //  С чем связан:
-//    core/sensor_task, core/input_task (пишут), ui/screens (читают).
+//    core/sensor_task, core/input_task, services/net_task (пишут),
+//    ui/screens (читают).
 //
 //  Как проверить:
 //    Экран «Датчики» показывает те же числа, что и лог sensor_task.
@@ -29,6 +30,7 @@
 #include <stdint.h>
 
 #include "air_quality.h"
+#include "net_data.h"
 
 namespace state {
 
@@ -62,6 +64,20 @@ struct Snapshot {
     uint32_t longPresses = 0;      // и долгих
     bool camSwitchOn = false;      // тумблер «камера»: true = разрешена
     bool micSwitchOn = false;      // тумблер «микрофон»: true = разрешён
+
+    // --- Сеть (services/net_task) ---
+    bool wifiConfigured = false;   // имя сети задано в настройках
+    bool wifiConnected = false;
+    int wifiRssi = 0;              // уровень сигнала, дБм (-50 отлично, -80 плохо)
+    char ip[16] = "";
+    bool timeSynced = false;       // время получено из интернета
+    net_data::Weather weather;
+    net_data::Currency currency;
+    net_data::Crypto crypto;
+    uint32_t weatherAtMs = 0;      // millis() последнего удачного обновления, 0 = не было
+    uint32_t currencyAtMs = 0;
+    uint32_t cryptoAtMs = 0;
+    char netError[96] = "";        // последняя ошибка сети (для экрана и лога)
 };
 
 // Создать мьютекс. Вызвать один раз в setup() до запуска задач.

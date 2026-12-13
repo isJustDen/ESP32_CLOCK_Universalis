@@ -9,7 +9,9 @@
 //    4. Запускает задачи (этап 3):
 //         sensors — раз в секунду опрашивает датчики (ядро 0),
 //         input   — каждые 2 мс читает энкодер и тумблеры (ядро 0),
+//         net     — Wi-Fi, время из интернета, погода, курсы, крипта (ядро 0),
 //         ui      — LVGL и экраны (ядро 1).
+//    5. В loop() принимает команды из монитора порта (help, set, status).
 //       Задачи обмениваются данными только через core/state.
 //
 //  Почему так:
@@ -19,11 +21,12 @@
 //    раз в 30 с ищет датчики, которых не было, и пишет это в лог.
 //
 //  С чем связан:
-//    core/board_info, core/state, core/sensor_task, core/input_task,
+//    core/board_info, core/state, core/settings, core/serial_console,
+//    core/sensor_task, core/input_task, services/net_task,
 //    drivers/i2c_bus, drivers/display, ui/lvgl_port, ui/screens/test_screen.
 //
 //  Как проверить:
-//    docs/stage3_sensors.md.
+//    docs/stage3_sensors.md, docs/stage4_network.md.
 //    Перекалибровать тач: держать палец на экране во время цветных полос.
 // =============================================================================
 
@@ -32,9 +35,12 @@
 #include "core/board_info.h"
 #include "core/input_task.h"
 #include "core/sensor_task.h"
+#include "core/serial_console.h"
+#include "core/settings.h"
 #include "core/state.h"
 #include "drivers/display.h"
 #include "drivers/i2c_bus.h"
+#include "services/net_task.h"
 #include "ui/lvgl_port.h"
 #include "ui/screens/test_screen.h"
 
@@ -45,12 +51,13 @@ void setup() {
     delay(1500);
 
     Serial.println();
-    Serial.println("AegisDesk v2: этап 3 (датчики, энкодер, русский текст)");
+    Serial.println("AegisDesk v2: этап 4 (сеть, погода, курсы, крипта)");
 
     board_info::printReport();
     board_info::testPsram();
 
     state::begin();
+    settings::begin();  // Wi-Fi, ключи, часовой пояс из NVS
 
     const bool i2cOk = i2c_bus::begin();
     if (i2cOk) {
@@ -60,6 +67,9 @@ void setup() {
         sensor_task::start();
         input_task::start();
     }
+    // Сеть не зависит от I2C. DS3231 к этому моменту уже прочитан
+    // задачей датчиков или будет прочитан чуть позже — net_task это не мешает.
+    net_task::start();
 
     if (!display::begin()) {
         Serial.println("Дисплей не запустился, интерфейс не стартует");
@@ -72,7 +82,8 @@ void setup() {
 }
 
 void loop() {
-    // Вся работа — в задачах. loop() крутится в своей задаче на ядре 1,
-    // отдаём ядро интерфейсу.
-    vTaskDelay(pdMS_TO_TICKS(1000));
+    // Вся работа — в задачах. Здесь только команды из монитора порта.
+    // 20 мс: набранная строка выполняется сразу, а ядро почти свободно.
+    serial_console::poll();
+    vTaskDelay(pdMS_TO_TICKS(20));
 }

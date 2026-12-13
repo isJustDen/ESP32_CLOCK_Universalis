@@ -9,6 +9,8 @@
 
 #include "drivers/display.h"
 #include "ui/fonts.h"
+#include "core/state.h"
+#include "ui/screens/info_screens.h"
 #include "ui/screens/sensors_screen.h"
 
 namespace test_screen {
@@ -20,6 +22,7 @@ static constexpr uint8_t DEFAULT_BRIGHTNESS = 200;
 // снаружи их никто не видит, это не «глобальные переменные на весь проект».
 static lv_obj_t* s_uptimeLabel = nullptr;
 static lv_obj_t* s_clockHint   = nullptr;
+static lv_obj_t* s_status      = nullptr;
 static lv_obj_t* s_touchLabel  = nullptr;
 static lv_obj_t* s_touchMark   = nullptr;
 static lv_obj_t* s_memLabel    = nullptr;
@@ -31,15 +34,40 @@ static lv_obj_t* s_memLabel    = nullptr;
 // тогда показываем время работы с момента включения.
 static constexpr time_t MIN_VALID_TIME = 1735689600;  // 2025-01-01 UTC
 
+// Строка состояния под часами: Wi-Fi, погода и итог по воздуху коротко.
+static void updateStatusLine() {
+    const state::Snapshot s = state::get();
+    char wifi[40];
+    if (!s.wifiConfigured) {
+        snprintf(wifi, sizeof(wifi), "Wi-Fi не настроен");
+    } else if (s.wifiConnected) {
+        snprintf(wifi, sizeof(wifi), "Wi-Fi %d дБм", s.wifiRssi);
+    } else {
+        snprintf(wifi, sizeof(wifi), "Нет Wi-Fi");
+    }
+    char weather[48] = "";
+    if (s.weather.valid) {
+        snprintf(weather, sizeof(weather), "   %+.0f°, %s", s.weather.tempC, s.weather.description);
+    }
+    lv_label_set_text_fmt(s_status, "%s%s   Воздух: %s", wifi, weather,
+                          air_quality::levelName(s.airResult.overall));
+}
+
 static void clockTimerCb(lv_timer_t* timer) {
     (void)timer;
     const time_t now = time(nullptr);
     if (now >= MIN_VALID_TIME) {
+        // Местное время: часовой пояс задан в настройках (TZ, core/settings).
+        static const char* const DAYS[7] = {"воскресенье", "понедельник", "вторник", "среда",
+                                            "четверг", "пятница", "суббота"};
+        static const char* const MONTHS[12] = {"января", "февраля", "марта", "апреля", "мая",
+                                               "июня", "июля", "августа", "сентября",
+                                               "октября", "ноября", "декабря"};
         struct tm t;
-        gmtime_r(&now, &t);  // пока UTC; часовой пояс добавим с настройками
+        localtime_r(&now, &t);
         lv_label_set_text_fmt(s_uptimeLabel, "%02d:%02d:%02d", t.tm_hour, t.tm_min, t.tm_sec);
-        lv_label_set_text_fmt(s_clockHint, "%02d.%02d.%04d, UTC", t.tm_mday, t.tm_mon + 1,
-                              t.tm_year + 1900);
+        lv_label_set_text_fmt(s_clockHint, "%d %s, %s", t.tm_mday, MONTHS[t.tm_mon], DAYS[t.tm_wday]);
+        updateStatusLine();
         return;
     }
     const uint32_t s = millis() / 1000;
@@ -47,6 +75,7 @@ static void clockTimerCb(lv_timer_t* timer) {
                           (unsigned long)(s / 3600), (unsigned long)(s / 60 % 60),
                           (unsigned long)(s % 60));
     lv_label_set_text(s_clockHint, "Часы не выставлены: время с включения");
+    updateStatusLine();
 }
 
 static void buildClockTile(lv_obj_t* tile) {
@@ -64,6 +93,12 @@ static void buildClockTile(lv_obj_t* tile) {
     lv_obj_set_style_text_font(s_clockHint, fonts::normal(), 0);
     lv_label_set_text(s_clockHint, "");
     lv_obj_align(s_clockHint, LV_ALIGN_BOTTOM_MID, 0, -40);
+
+    s_status = lv_label_create(tile);
+    lv_obj_set_style_text_font(s_status, fonts::small(), 0);
+    lv_obj_set_style_text_color(s_status, lv_palette_lighten(LV_PALETTE_GREY, 1), 0);
+    lv_label_set_text(s_status, "");
+    lv_obj_align(s_status, LV_ALIGN_BOTTOM_MID, 0, -12);
 
     clockTimerCb(nullptr);
     lv_timer_create(clockTimerCb, 1000, nullptr);
@@ -173,15 +208,20 @@ void build() {
     lv_obj_set_scrollbar_mode(tv, LV_SCROLLBAR_MODE_OFF);
 
     // Аргументы: столбец, строка, куда можно уйти с этой плитки.
-    lv_obj_t* t0 = lv_tileview_add_tile(tv, 0, 0, LV_DIR_RIGHT);
-    lv_obj_t* t1 = lv_tileview_add_tile(tv, 1, 0, LV_DIR_HOR);  // HOR = влево и вправо
-    lv_obj_t* t2 = lv_tileview_add_tile(tv, 2, 0, LV_DIR_HOR);
-    lv_obj_t* t3 = lv_tileview_add_tile(tv, 3, 0, LV_DIR_LEFT);
+    // Порядок: Часы, Датчики, Погода, Рынки, Тач, Подсветка.
+    lv_obj_t* tClock   = lv_tileview_add_tile(tv, 0, 0, LV_DIR_RIGHT);
+    lv_obj_t* tSensors = lv_tileview_add_tile(tv, 1, 0, LV_DIR_HOR);  // HOR = влево и вправо
+    lv_obj_t* tWeather = lv_tileview_add_tile(tv, 2, 0, LV_DIR_HOR);
+    lv_obj_t* tMarkets = lv_tileview_add_tile(tv, 3, 0, LV_DIR_HOR);
+    lv_obj_t* tTouch   = lv_tileview_add_tile(tv, 4, 0, LV_DIR_HOR);
+    lv_obj_t* tLight   = lv_tileview_add_tile(tv, 5, 0, LV_DIR_LEFT);
 
-    sensors_screen::build(t0);
-    buildClockTile(t1);
-    buildTouchTile(t2);
-    buildSettingsTile(t3);
+    buildClockTile(tClock);
+    sensors_screen::build(tSensors);
+    info_screens::buildWeather(tWeather);
+    info_screens::buildMarkets(tMarkets);
+    buildTouchTile(tTouch);
+    buildSettingsTile(tLight);
 
     display::setBrightness(DEFAULT_BRIGHTNESS);
 }

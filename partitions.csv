@@ -1,4 +1,4 @@
-# Flash partition table, 16 MB. model = 3.25 MB: ESP-SR srmodels.bin is 3.19 MB.
+# Flash partition table, 16 MB. model = own wake word model (uploaded from /wake), spare space.
 # ASCII only: the build script reads this file in the Windows codepage.
 # Explanation in Russian: see platformio.ini, "board_build.partitions".
 # Name,    Type, SubType,  Offset,   Size

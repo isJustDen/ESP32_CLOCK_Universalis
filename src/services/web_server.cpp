@@ -6,6 +6,7 @@
 #include <ArduinoJson.h>
 #include <ESPmDNS.h>
 #include <WebServer.h>
+#include <Update.h>
 #include <WiFi.h>
 #include <math.h>
 
@@ -14,6 +15,7 @@
 #include "net_data.h"
 #include "services/audio.h"
 #include "services/cam_stream.h"
+#include "services/wake_word.h"
 
 namespace web_server {
 
@@ -214,7 +216,8 @@ static void handleRoot() {
     row(h, "Работает", String(millis() / 3600000UL) + " ч " + String(millis() / 60000UL % 60) + " мин");
     row(h, "Память SRAM / PSRAM, КБ",
         String(ESP.getFreeHeap() / 1024) + " / " + String(ESP.getFreePsram() / 1024));
-    h += F("</table><p><a href='/settings'>Настройки →</a> &nbsp; "
+    h += F("</table><p><a href='/settings'>Настройки →</a> &nbsp; <a href='/wake'>Слово-активатор</a> &nbsp; "
+           "<a href='/update'>Обновить прошивку</a> &nbsp; "
            "<a href='/api/state'>JSON</a></p></body></html>");
     s_server.send(200, "text/html; charset=utf-8", h);
 }
@@ -235,7 +238,8 @@ static const char* fieldLabel(const char* name) {
     if (!strcmp(name, "vkey")) return "Ключ сервера голоса (как AEGIS_KEY на сервере)";
     if (!strcmp(name, "vol")) return "Громкость 0–21";
     if (!strcmp(name, "radio")) return "Свои станции: Имя|адрес;Имя|адрес (пусто — встроенные)";
-    if (!strcmp(name, "wake")) return "Слово-активатор «Hi ESP»: 0 — выключен, пусто — включён";
+    if (!strcmp(name, "wake")) return "Слово-активатор: 0 — выключен, пусто — включён (модель — на странице /wake)";
+    if (!strcmp(name, "wakecut")) return "Порог своего слова 0.5–0.99: срабатывает от чужих слов — выше, не слышит — ниже (пусто = 0.90)";
     return name;
 }
 
@@ -288,6 +292,143 @@ static void handleSettingsPost() {
     h += changed;
     h += F("</p><p><a href='/settings'>← К настройкам</a> &nbsp; <a href='/'>На главную</a></p>"
            "</body></html>");
+    s_server.send(200, "text/html; charset=utf-8", h);
+}
+
+// --- Слово-активатор: своя модель ------------------------------------------------
+
+// Пароль верный — без отправки ответа (во время загрузки файла ответ ещё рано слать).
+static bool credentialsOk() {
+    const state::Snapshot s = state::get();
+    if (s.apActive && s_server.client().localIP() == WiFi.softAPIP()) return true;
+    const String pass = settings::get().webPass;
+    return pass.length() > 0 && s_server.authenticate("admin", pass.c_str());
+}
+
+static void handleWakeGet() {
+    if (!authorized()) return;
+    char name[64];
+    wake_word::modelName(name, sizeof(name));
+    String h = pageStart("Слово-активатор");
+    h += F("<h1>Слово-активатор</h1><p>Сейчас слушаю: <b>");
+    h += esc(name);
+    h += F("</b></p><form method='post' action='/wake' enctype='multipart/form-data'>"
+           "<label>Своя модель microWakeWord (файл .tflite, до 512 КБ)</label>"
+           "<input type='file' name='model' accept='.tflite'>"
+           "<button type='submit'>Загрузить</button></form>"
+           "<form method='post' action='/wake?remove=1'><button type='submit'>"
+           "Удалить свою, вернуть «Hey Jarvis»</button></form>"
+           "<p class='muted'>Как обучить своё слово (например «Аркадий») — docs/wake_word_training.md "
+           "в репозитории. Порог — настройка wakecut.</p>"
+           "<p><a href='/'>← Назад</a></p></body></html>");
+    s_server.send(200, "text/html; charset=utf-8", h);
+}
+
+static bool s_wakeUploadAuth = false;
+static bool s_wakeUploadOk = false;
+static char s_wakeUploadErr[96] = "";
+
+// Файл приходит кусками по ~1,4 КБ: сразу пишем во флеш, в памяти не держим.
+static void handleWakeUpload() {
+    HTTPUpload& up = s_server.upload();
+    if (up.status == UPLOAD_FILE_START) {
+        s_wakeUploadAuth = credentialsOk();
+        s_wakeUploadOk = s_wakeUploadAuth && wake_word::uploadBegin();
+        snprintf(s_wakeUploadErr, sizeof(s_wakeUploadErr), "%s",
+                 s_wakeUploadAuth ? "Не удалось начать запись" : "");
+    } else if (up.status == UPLOAD_FILE_WRITE) {
+        if (s_wakeUploadOk) s_wakeUploadOk = wake_word::uploadWrite(up.buf, up.currentSize);
+    } else if (up.status == UPLOAD_FILE_END) {
+        if (s_wakeUploadAuth) {
+            s_wakeUploadOk = wake_word::uploadEnd(up.filename.c_str(), s_wakeUploadErr,
+                                                  sizeof(s_wakeUploadErr));
+        }
+    } else if (up.status == UPLOAD_FILE_ABORTED) {
+        if (s_wakeUploadAuth) wake_word::uploadAbort();
+        s_wakeUploadOk = false;
+        snprintf(s_wakeUploadErr, sizeof(s_wakeUploadErr), "Загрузка прервалась");
+    }
+}
+
+static void handleWakePost() {
+    if (!authorized()) return;
+    String h = pageStart("Слово-активатор");
+    if (s_server.hasArg("remove")) {
+        wake_word::removeCustom();
+        h += F("<h1>Своя модель удалена</h1><p>Снова слушаю «Hey Jarvis».</p>");
+    } else if (s_wakeUploadOk) {
+        h += F("<h1>Модель загружена</h1><p>Через пару секунд часы начнут слушать новое слово. "
+               "Если в логе «не модель microWakeWord» — вернётся запасная.</p>");
+    } else {
+        h += F("<h1>Не загрузилось</h1><p>");
+        h += esc(s_wakeUploadErr[0] ? s_wakeUploadErr : "Файл не выбран");
+        h += "</p>";
+    }
+    s_wakeUploadOk = false;
+    s_wakeUploadErr[0] = '\0';
+    h += F("<p><a href='/wake'>← Назад</a></p></body></html>");
+    s_server.send(200, "text/html; charset=utf-8", h);
+}
+
+// --- Обновление прошивки по Wi-Fi --------------------------------------------------
+// Файл firmware.bin из .pio/build/aegisdesk/ пишется в свободный раздел
+// app0/app1. Если запись не дошла до конца или файл битый — плата остаётся
+// на старой прошивке. Только с паролем страницы настроек.
+
+static bool s_otaAuth = false;
+static bool s_otaOk = false;
+
+static void handleUpdateGet() {
+    if (!authorized()) return;
+    String h = pageStart("Обновление прошивки");
+    h += F("<h1>Обновление прошивки</h1>"
+           "<p>Файл: <b>.pio/build/aegisdesk/firmware.bin</b> (после Build в PlatformIO). "
+           "Запись ~30 с, потом часы перезагрузятся сами. Если таблица разделов менялась "
+           "(сказано в инструкции этапа) — шить только через USB.</p>"
+           "<form method='post' action='/update' enctype='multipart/form-data'>"
+           "<input type='file' name='firmware' accept='.bin'>"
+           "<button type='submit'>Обновить</button></form>"
+           "<p><a href='/'>← Назад</a></p></body></html>");
+    s_server.send(200, "text/html; charset=utf-8", h);
+}
+
+static void handleUpdateUpload() {
+    HTTPUpload& up = s_server.upload();
+    if (up.status == UPLOAD_FILE_START) {
+        s_otaAuth = credentialsOk();
+        s_otaOk = s_otaAuth && Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH);
+        if (s_otaOk) Serial.printf("Обновление: принимаю %s\n", up.filename.c_str());
+    } else if (up.status == UPLOAD_FILE_WRITE) {
+        if (s_otaOk && Update.write(up.buf, up.currentSize) != up.currentSize) {
+            s_otaOk = false;
+        }
+    } else if (up.status == UPLOAD_FILE_END) {
+        // end(true): проверить файл и сделать новый раздел загрузочным.
+        if (s_otaOk) s_otaOk = Update.end(true);
+        if (s_otaAuth && !s_otaOk) {
+            Serial.printf("Обновление: ошибка %s\n", Update.errorString());
+            Update.abort();
+        }
+    } else if (up.status == UPLOAD_FILE_ABORTED) {
+        if (s_otaAuth) Update.abort();
+        s_otaOk = false;
+    }
+}
+
+static void handleUpdatePost() {
+    if (!authorized()) return;
+    String h = pageStart("Обновление прошивки");
+    if (s_otaOk) {
+        h += F("<h1>Готово</h1><p>Перезагружаюсь. Через 20–30 с обнови главную страницу.</p>"
+               "</body></html>");
+        s_server.send(200, "text/html; charset=utf-8", h);
+        Serial.println("Обновление: успешно, перезагрузка");
+        delay(1500);  // дать странице уйти в браузер
+        ESP.restart();
+    }
+    h += F("<h1>Не получилось</h1><p>Старая прошивка осталась. Причина: ");
+    h += esc(Update.errorString());
+    h += F("</p><p><a href='/update'>← Назад</a></p></body></html>");
     s_server.send(200, "text/html; charset=utf-8", h);
 }
 
@@ -365,6 +506,10 @@ static void taskBody(void*) {
     s_server.on("/settings", HTTP_POST, handleSettingsPost);
     s_server.on("/api/state", HTTP_GET, handleApiState);
     s_server.on("/radio", HTTP_GET, handleRadio);
+    s_server.on("/wake", HTTP_GET, handleWakeGet);
+    s_server.on("/update", HTTP_GET, handleUpdateGet);
+    s_server.on("/update", HTTP_POST, handleUpdatePost, handleUpdateUpload);
+    s_server.on("/wake", HTTP_POST, handleWakePost, handleWakeUpload);
     s_server.onNotFound(handleNotFound);
 
     bool started = false;

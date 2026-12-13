@@ -332,11 +332,11 @@ static void startListening() {
         heap_caps_free(wav);
         send(CmdType::AnswerDone);
     }
-    wake_word::rearm();  // ESP-SR после слова сам перестаёт его искать
+    wake_word::rearm();  // забыть хвост слова, чтобы оно не сработало второй раз
 }
 
 // --- Слово-активатор ------------------------------------------------------------------------
-// Источник звука для ESP-SR: 16 кГц, 16 бит, моно, ровно len байт.
+// Источник звука для слова-активатора: 16 кГц, 16 бит, моно, ровно len байт.
 static esp_err_t wakeFill(void* out, size_t len, size_t* bytesRead) {
     static audio_dsp::Decimator dec;
     static int32_t raw[1536];
@@ -344,7 +344,7 @@ static esp_err_t wakeFill(void* out, size_t len, size_t* bytesRead) {
     if (!s_micOn) {
         xSemaphoreGive(s_micMutex);
         *bytesRead = 0;
-        return ESP_FAIL;  // ESP-SR подождёт 100 мс и спросит снова
+        return ESP_FAIL;  // слово-активатор подождёт 100 мс и спросит снова
     }
     int16_t* dst = static_cast<int16_t*>(out);
     const size_t need = len / sizeof(int16_t);
@@ -365,7 +365,7 @@ static esp_err_t wakeFill(void* out, size_t len, size_t* bytesRead) {
     return done == need ? ESP_OK : ESP_FAIL;
 }
 
-// Слово услышано (вызывается из задачи ESP-SR) — как долгое нажатие.
+// Слово услышано (вызывается из задачи слова-активатора) — как долгое нажатие.
 static void onWake() { listen(); }
 
 // Ответ закончился (или его не было): вернуть радио, если играло.
@@ -483,7 +483,7 @@ static void taskBody(void*) {
                   micOk ? "готов" : "ОШИБКА", stationCount());
 
     // Слово-активатор: запускаем один раз; дальше только пауза/продолжение.
-    // Модель не прошита или set wake 0 — работает как раньше, по энкодеру.
+    // set wake 0 или не хватило памяти — работает как раньше, по энкодеру.
     const bool wakeAvailable = micOk && wake_word::start(wakeFill, onWake);
     bool wakeActive = false;
     if (wakeAvailable) {

@@ -42,6 +42,7 @@ static const Field FIELDS[] = {
     {"vol", &Config::volume, false},
     {"radio", &Config::radio, false},
     {"wake", &Config::wake, false},
+    {"wakecut", &Config::wakeCut, false},
 };
 
 static Config s_config;

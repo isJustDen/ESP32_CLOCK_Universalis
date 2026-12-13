@@ -6,7 +6,7 @@
 
 ## Сборка
 
-VS Code + PlatformIO. Открыть корень репозитория, нажать Build. Прошивка через USB-C с CH343, лог Serial через USB-C «OTG» (GPIO43 занят дисплеем). Инструкции к этапам: [проверка платы](docs/stage1_board_check.md), [дисплей, тач, LVGL](docs/stage2_display.md), [датчики, энкодер, русский текст](docs/stage3_sensors.md), [Wi‑Fi, погода, курсы, крипта](docs/stage4_network.md), [Telegram и веб-настройки](docs/stage5_telegram_web.md).
+VS Code + PlatformIO. Открыть корень репозитория, нажать Build. Прошивка через USB-C с CH343, лог Serial через USB-C «OTG» (GPIO43 занят дисплеем). Инструкции к этапам: [проверка платы](docs/stage1_board_check.md), [дисплей, тач, LVGL](docs/stage2_display.md), [датчики, энкодер, русский текст](docs/stage3_sensors.md), [Wi‑Fi, погода, курсы, крипта](docs/stage4_network.md), [Telegram и веб-настройки](docs/stage5_telegram_web.md), [звук: радио и голос](docs/stage6_sound.md).
 
 ## Структура
 
@@ -18,16 +18,17 @@ include/lv_conf.h     настройки LVGL
 src/main.cpp          точка входа: запускает модули по порядку
 src/core/             общее: сведения о плате, состояние (state), настройки (NVS), команды монитора, задачи датчиков и ввода
 src/drivers/          работа с железом: I2C, дисплей и тач, SCD40, SGP41, SPS30, RadSens, DS3231, PCF8574
-src/services/         сеть: Wi‑Fi, время NTP, погода, курсы, крипта, Telegram-бот, веб-страницы
+src/services/         сеть: Wi‑Fi, время NTP, погода, курсы, крипта, Telegram-бот, веб-страницы, звук и голос
 src/ui/               связка с LVGL (lvgl_port), русские шрифты (fonts), экраны
-lib/aegis_logic/      чистая логика без Arduino: оценка воздуха, тревога по радиации, энкодер, разбор ответов API
+lib/aegis_logic/      чистая логика без Arduino: оценка воздуха, тревога по радиации, энкодер, разбор ответов API, обработка звука
 assets/fonts/         шрифт Montserrat с кириллицей (лицензия OFL), вшит в прошивку
 test/                 тесты логики (Unity): pio test -e aegisdesk на плате, -e native на ПК (нужен gcc)
 docs/                 объяснения: совместимость с v1, инструкции к этапам
 legacy/v1/            код v1 без изменений, удалим после этапа 3
 ```
 
-Позже появятся `server/` (Python: голос, музыка), `hardware/` (схема, BOM), `case/` (корпус).
+`server/` — сервер голоса на Python (распознавание и синтез речи), см. [server/README.md](server/README.md).
+Позже появятся `hardware/` (схема, BOM) и `case/` (корпус).
 
 ## Правила кода
 
@@ -38,6 +39,4 @@ legacy/v1/            код v1 без изменений, удалим посл
 
 ## Документы
 
-- ТЗ и архитектура: https://claude.ai/artifact/3G7Qx84cbAyM7MiKL3dN2P
-- Принципиальная схема (ред. A): https://claude.ai/artifact/KvzhXGkSHZHD6mt1P697k1
 - Совместимость с v1: [docs/v1_compatibility.md](docs/v1_compatibility.md)

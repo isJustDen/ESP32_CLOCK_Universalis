@@ -37,6 +37,10 @@ static const Field FIELDS[] = {
     {"chat", &Config::tgChat, false},
     {"report", &Config::report, false},
     {"webpass", &Config::webPass, true},
+    {"voice", &Config::voice, false},
+    {"vkey", &Config::voiceKey, true},
+    {"vol", &Config::volume, false},
+    {"radio", &Config::radio, false},
 };
 
 static Config s_config;
@@ -127,7 +131,8 @@ void printMasked() {
         const String& v = c.*(f.member);
         if (v.length() == 0) {
             Serial.printf("  %-7s (не задано)\n", f.name);
-        } else if (f.secret && (strcmp(f.name, "pass") == 0 || strcmp(f.name, "webpass") == 0)) {
+        } else if (f.secret && (strcmp(f.name, "pass") == 0 || strcmp(f.name, "webpass") == 0 ||
+                                 strcmp(f.name, "vkey") == 0)) {
             Serial.printf("  %-7s *** (%u симв.)\n", f.name, v.length());  // пароль не показываем совсем
         } else if (f.secret) {
             // Только 3 первых символа и длина: достаточно, чтобы узнать «свой» ключ.

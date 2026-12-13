@@ -12,6 +12,7 @@
 #include "core/settings.h"
 #include "core/state.h"
 #include "net_data.h"
+#include "services/audio.h"
 
 namespace web_server {
 
@@ -157,6 +158,42 @@ static void handleRoot() {
         h += F("</table>");
     }
 
+    // Радио: управление ссылками. Без пароля: худшее, что может сделать
+    // сосед по Wi-Fi, — включить музыку.
+    h += F("<h2>Радио</h2><p>");
+    if (s.radioIndex >= 0) {
+        h += "Играет: <b>";
+        h += esc(s.radioName);
+        h += "</b>";
+        if (s.streamTitle[0]) {
+            h += " — ";
+            h += esc(s.streamTitle);
+        }
+        h += "<br>";
+    }
+    for (int i = 0; i < audio::stationCount(); ++i) {
+        char name[32];
+        audio::stationName(i, name, sizeof(name));
+        h += "<a href='/radio?n=";
+        h += i + 1;
+        h += "'>";
+        h += esc(name);
+        h += "</a> &nbsp; ";
+    }
+    h += F("<br><a href='/radio?off=1'>Выключить</a> &nbsp; Громкость ");
+    h += s.volume;
+    h += F(": <a href='/radio?vol=-2'>тише</a> / <a href='/radio?vol=2'>громче</a></p>");
+    if (s.voiceReply[0]) {
+        h += F("<p class='muted'>Голос: ");
+        if (s.voiceHeard[0]) {
+            h += "«";
+            h += esc(s.voiceHeard);
+            h += "» → ";
+        }
+        h += esc(s.voiceReply);
+        h += "</p>";
+    }
+
     h += F("<h2>Устройство</h2><table>");
     row(h, "Wi-Fi", s.wifiConnected ? String(s.wifiRssi) + " дБм, " + s.ip : String("нет"));
     row(h, "Питание", s.usbPower ? "USB" : "аккумулятор");
@@ -180,6 +217,10 @@ static const char* fieldLabel(const char* name) {
     if (!strcmp(name, "chat")) return "ID чата Telegram";
     if (!strcmp(name, "report")) return "Ежедневная сводка, час 0–23 (пусто — нет)";
     if (!strcmp(name, "webpass")) return "Пароль этой страницы (логин admin)";
+    if (!strcmp(name, "voice")) return "Сервер голоса (http://192.168.1.10:8765)";
+    if (!strcmp(name, "vkey")) return "Ключ сервера голоса (как AEGIS_KEY на сервере)";
+    if (!strcmp(name, "vol")) return "Громкость 0–21";
+    if (!strcmp(name, "radio")) return "Свои станции: Имя|адрес;Имя|адрес (пусто — встроенные)";
     return name;
 }
 
@@ -267,10 +308,29 @@ static void handleApiState() {
     dev["wifi_rssi"] = s.wifiRssi;
     dev["usb_power"] = s.usbPower;
     dev["time_synced"] = s.timeSynced;
+    JsonObject snd = doc["sound"].to<JsonObject>();
+    snd["volume"] = s.volume;
+    snd["station"] = s.radioIndex >= 0 ? s.radioName : "";
+    snd["title"] = s.streamTitle;
+    snd["heard"] = s.voiceHeard;
+    snd["reply"] = s.voiceReply;
 
     String out;
     serializeJson(doc, out);
     s_server.send(200, "application/json; charset=utf-8", out);
+}
+
+static void handleRadio() {
+    if (s_server.hasArg("n")) {
+        audio::radioPlay(s_server.arg("n").toInt() - 1);
+    } else if (s_server.hasArg("off")) {
+        audio::radioStop();
+    } else if (s_server.hasArg("vol")) {
+        audio::setVolume(state::get().volume + s_server.arg("vol").toInt());
+    }
+    // Назад на главную; через секунду там уже новое состояние.
+    s_server.sendHeader("Location", "/");
+    s_server.send(303, "text/plain", "");
 }
 
 static void handleNotFound() {
@@ -289,6 +349,7 @@ static void taskBody(void*) {
     s_server.on("/settings", HTTP_GET, handleSettingsGet);
     s_server.on("/settings", HTTP_POST, handleSettingsPost);
     s_server.on("/api/state", HTTP_GET, handleApiState);
+    s_server.on("/radio", HTTP_GET, handleRadio);
     s_server.onNotFound(handleNotFound);
 
     bool started = false;

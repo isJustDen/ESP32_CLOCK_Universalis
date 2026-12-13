@@ -1,0 +1,7 @@
+# Сервер голоса AegisDesk. Установка: pip install -r requirements.txt
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+faster-whisper==1.2.1    # распознавание речи на процессоре
+piper-tts==1.9.1         # синтез речи, русские голоса
+anthropic>=2.20,<3       # свободные вопросы (только если AEGIS_LLM=1)
+numpy>=1.26             # разбор WAV

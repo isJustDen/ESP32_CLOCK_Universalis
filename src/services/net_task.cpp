@@ -254,6 +254,9 @@ static void taskBody(void*) {
         // Настройки поменялись командой set ... — перечитать.
         if (settings::version() != cfgVersion) {
             const settings::Config fresh = settings::get();
+            const String oldCity = cfg.city;
+            const String oldOwm = cfg.owmKey;
+            const String oldCmc = cfg.cmcKey;
             const bool wifiChanged = fresh.wifiSsid != cfg.wifiSsid || fresh.wifiPass != cfg.wifiPass;
             cfg = fresh;
             cfgVersion = settings::version();
@@ -264,7 +267,11 @@ static void taskBody(void*) {
             if (sntpStarted) {
                 configTzTime(cfg.tz.c_str(), "pool.ntp.org", "time.google.com");
             }
-            s_refreshRequested = true;  // город или ключ мог смениться
+            // Скачать заново, только если сменились город или ключи
+            // (громкость и прочее сюда не относятся).
+            if (fresh.city != oldCity || fresh.owmKey != oldOwm || fresh.cmcKey != oldCmc) {
+                s_refreshRequested = true;
+            }
         }
 
         const bool connected = WiFi.status() == WL_CONNECTED;

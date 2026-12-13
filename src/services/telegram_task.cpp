@@ -11,6 +11,7 @@
 #include "core/alerts.h"
 #include "core/settings.h"
 #include "core/state.h"
+#include "services/audio.h"
 #include "services/net_task.h"
 #include "services/report.h"
 #include "telegram_data.h"
@@ -55,6 +56,57 @@ static bool sendText(const String& token, int64_t chatId, const char* text) {
     return code == HTTP_CODE_OK;
 }
 
+// Текст после команды: «/radio 2» -> «2». Пустая строка, если аргумента нет.
+static const char* argOf(const char* text) {
+    const char* sp = strchr(text, ' ');
+    if (sp == nullptr) {
+        return "";
+    }
+    while (*sp == ' ') {
+        ++sp;
+    }
+    return sp;
+}
+
+// /radio: без аргумента — список станций; номер, next, off.
+static void radioCommand(const char* arg, char* reply, size_t size) {
+    const state::Snapshot s = state::get();
+    if (strcmp(arg, "off") == 0 || strcmp(arg, "stop") == 0) {
+        audio::radioStop();
+        snprintf(reply, size, "Радио выключаю");
+        return;
+    }
+    if (strcmp(arg, "next") == 0) {
+        audio::radioNext(1);
+        snprintf(reply, size, "Следующая станция");
+        return;
+    }
+    const int n = atoi(arg);
+    if (n >= 1 && n <= audio::stationCount()) {
+        char name[32];
+        audio::stationName(n - 1, name, sizeof(name));
+        audio::radioPlay(n - 1);
+        snprintf(reply, size, "Включаю %d. %s", n, name);
+        return;
+    }
+    reply[0] = '\0';
+    size_t used = 0;
+    used += snprintf(reply + used, size - used, "%s\n",
+                     s.radioIndex >= 0 ? "📻 Сейчас играет:" : "📻 Радио выключено. Станции:");
+    if (s.radioIndex >= 0) {
+        used += snprintf(reply + used, size - used, "%s%s%s\n\nСтанции:\n", s.radioName,
+                         s.streamTitle[0] ? " — " : "", s.streamTitle);
+    }
+    for (int i = 0; i < audio::stationCount() && used < size; ++i) {
+        char name[32];
+        audio::stationName(i, name, sizeof(name));
+        used += snprintf(reply + used, size - used, "/radio %d — %s\n", i + 1, name);
+    }
+    if (used < size) {
+        snprintf(reply + used, size - used, "/radio next, /radio off, громкость: /vol 12");
+    }
+}
+
 static void handleCommand(const String& token, int64_t chatId, const char* text) {
     char cmd[16];
     telegram_data::commandOf(text, cmd, sizeof(cmd));
@@ -74,6 +126,17 @@ static void handleCommand(const String& token, int64_t chatId, const char* text)
     } else if (strcmp(cmd, "refresh") == 0) {
         net_task::requestRefresh();
         snprintf(reply, sizeof(reply), "Обновляю погоду и рынки, через минуту /status");
+    } else if (strcmp(cmd, "radio") == 0) {
+        radioCommand(argOf(text), reply, sizeof(reply));
+    } else if (strcmp(cmd, "vol") == 0) {
+        const char* arg = argOf(text);
+        if (*arg == '\0') {
+            snprintf(reply, sizeof(reply), "Громкость %d из 21. Изменить: /vol 12", s.volume);
+        } else {
+            const int v = constrain(atoi(arg), 0, 21);
+            audio::setVolume(v);
+            snprintf(reply, sizeof(reply), "Громкость %d", v);
+        }
     } else if (strcmp(cmd, "test") == 0) {
         alerts::post("🧪 Проверка тревог: если ты это читаешь, тревоги доходят");
         snprintf(reply, sizeof(reply), "Проверочная тревога поставлена в очередь");
@@ -87,6 +150,8 @@ static void handleCommand(const String& token, int64_t chatId, const char* text)
                  "/weather — погода\n"
                  "/markets — крипта и курсы\n"
                  "/refresh — обновить данные из интернета\n"
+                 "/radio — радио: список, /radio 2, /radio next, /radio off\n"
+                 "/vol — громкость 0..21, например /vol 12\n"
                  "/test — проверочная тревога\n\n"
                  "Тревоги (CO₂, пыль, радиация, питание) приходят сами.");
     }

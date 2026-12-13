@@ -34,6 +34,15 @@
 
 namespace state {
 
+// Что сейчас делает звук.
+enum class SoundMode : uint8_t {
+    Idle,       // тишина
+    Radio,      // играет радио
+    Listening,  // микрофон слушает вопрос
+    Thinking,   // запись ушла на сервер, ждём ответ
+    Speaking,   // играет ответ сервера
+};
+
 struct Snapshot {
     // --- Воздух ---
     air_quality::Readings air;     // CO2, PM2.5, VOC, NOx, T, RH (NAN = нет данных)
@@ -82,6 +91,15 @@ struct Snapshot {
     uint32_t currencyAtMs = 0;
     uint32_t cryptoAtMs = 0;
     char netError[96] = "";        // последняя ошибка сети (для экрана и лога)
+
+    // --- Звук (services/audio, services/voice) ---
+    SoundMode sound = SoundMode::Idle;
+    int radioIndex = -1;           // номер станции, -1 = радио выключено
+    char radioName[32] = "";
+    char streamTitle[64] = "";     // что сейчас играет (если станция сообщает)
+    int volume = 10;               // 0..21
+    char voiceHeard[96] = "";      // последняя распознанная фраза
+    char voiceReply[160] = "";     // последний ответ (или ошибка голоса)
 };
 
 // Создать мьютекс. Вызвать один раз в setup() до запуска задач.

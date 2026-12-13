@@ -43,6 +43,22 @@ static void updateStatusLine() {
                               s.apSsid, s.apPass);
         return;
     }
+    // Голосовой вопрос: что услышано и ответ (на время вопроса и ответа).
+    if (s.sound == state::SoundMode::Listening || s.sound == state::SoundMode::Thinking ||
+        s.sound == state::SoundMode::Speaking) {
+        if (s.voiceHeard[0]) {
+            lv_label_set_text_fmt(s_status, "«%s» — %s", s.voiceHeard, s.voiceReply);
+        } else {
+            lv_label_set_text(s_status, s.voiceReply);
+        }
+        return;
+    }
+    // Радио: станция и песня.
+    if (s.sound == state::SoundMode::Radio) {
+        lv_label_set_text_fmt(s_status, "Радио: %s%s%s   Громкость %d", s.radioName,
+                              s.streamTitle[0] ? " — " : "", s.streamTitle, s.volume);
+        return;
+    }
     char wifi[40];
     if (!s.wifiConfigured) {
         snprintf(wifi, sizeof(wifi), "Wi-Fi не настроен");

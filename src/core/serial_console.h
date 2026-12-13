@@ -6,7 +6,8 @@
 //      help                — список команд
 //      show                — настройки (ключи скрыты)
 //      set <имя> <значение> — изменить настройку: ssid, pass, owm, city, cmc,
-//                            tz, tg, chat, report, webpass
+//                            tz, tg, chat, report, webpass,
+//                            voice, vkey, vol, radio
 //      status              — Wi-Fi, время, когда обновлялись данные, датчики
 //      refresh             — обновить погоду, курсы и крипту сейчас
 //      scan                — скан шины I2C

@@ -8,9 +8,12 @@
 #include <string.h>
 #include <time.h>
 
+#include "core/i18n.h"
 #include "net_data.h"
 
 namespace report {
+
+using i18n::t;
 
 // Дописать строку в конец буфера (как printf), не выходя за размер.
 static void add(char* out, size_t size, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
@@ -47,12 +50,14 @@ static const char* levelEmoji(air_quality::Level l) {
 void air(const state::Snapshot& s, char* out, size_t size) {
     out[0] = '\0';
     char a[16], b[16], c[16], d[16], e[16], f[16];
-    add(out, size, "%s Воздух: %s. %s\n", levelEmoji(s.airResult.overall),
-        air_quality::levelName(s.airResult.overall), s.airResult.advice);
-    add(out, size, "CO₂ %s ppm, PM2.5 %s мкг/м³\n", val(a, 16, "%.0f", s.air.co2Ppm),
-        val(b, 16, "%.1f", s.air.pm25));
-    add(out, size, "%s °C, влажность %s %%\n", val(c, 16, "%.1f", s.air.temperatureC),
-        val(d, 16, "%.0f", s.air.humidityPct));
+    const bool en = i18n::en();
+    add(out, size, t("%s Воздух: %s. %s\n", "%s Air: %s. %s\n"), levelEmoji(s.airResult.overall),
+        en ? air_quality::levelNameEn(s.airResult.overall) : air_quality::levelName(s.airResult.overall),
+        en ? air_quality::adviceEn(s.airResult) : s.airResult.advice);
+    add(out, size, t("CO₂ %s ppm, PM2.5 %s мкг/м³\n", "CO₂ %s ppm, PM2.5 %s µg/m³\n"),
+        val(a, 16, "%.0f", s.air.co2Ppm), val(b, 16, "%.1f", s.air.pm25));
+    add(out, size, t("%s °C, влажность %s %%\n", "%s °C, humidity %s %%\n"),
+        val(c, 16, "%.1f", s.air.temperatureC), val(d, 16, "%.0f", s.air.humidityPct));
     add(out, size, "VOC %s, NOx %s\n", val(e, 16, "%.0f", s.air.vocIndex),
         val(f, 16, "%.0f", s.air.noxIndex));
 }
@@ -60,12 +65,13 @@ void air(const state::Snapshot& s, char* out, size_t size) {
 void radiation(const state::Snapshot& s, char* out, size_t size) {
     out[0] = '\0';
     char a[16], b[16], c[16];
-    add(out, size, "%s Радиация: %s мкР/ч\n", s.radAlarm ? "☢️ ТРЕВОГА." : "☢️",
-        val(a, 16, "%.1f", s.radDynamic));
-    add(out, size, "Свой фон %s, порог тревоги %s мкР/ч\n", val(b, 16, "%.1f", s.radBaseline),
-        val(c, 16, "%.1f", s.radThreshold));
+    add(out, size, t("%s Радиация: %s мкР/ч\n", "%s Radiation: %s µR/h\n"),
+        s.radAlarm ? t("☢️ ТРЕВОГА.", "☢️ ALARM.") : "☢️", val(a, 16, "%.1f", s.radDynamic));
+    add(out, size, t("Свой фон %s, порог тревоги %s мкР/ч\n", "Background %s, alarm threshold %s µR/h\n"),
+        val(b, 16, "%.1f", s.radBaseline), val(c, 16, "%.1f", s.radThreshold));
     if (isnan(s.radBaseline)) {
-        add(out, size, "(свой фон набирается первый час после включения)\n");
+        add(out, size, "%s", t("(свой фон набирается первый час после включения)\n",
+                               "(background is learned during the first hour after power-on)\n"));
     }
 }
 
@@ -73,13 +79,14 @@ void weather(const state::Snapshot& s, char* out, size_t size) {
     out[0] = '\0';
     const net_data::Weather& w = s.weather;
     if (!w.valid) {
-        add(out, size, "🌤 Погода: нет данных\n");
+        add(out, size, "%s", t("🌤 Погода: нет данных\n", "🌤 Weather: no data\n"));
         return;
     }
     char wind[16];
     add(out, size, "🌤 %s: %+.0f °C, %s\n", w.city, w.tempC, w.description);
-    add(out, size, "Ощущается %+.0f °C, ветер %s м/с %s\n", w.feelsLikeC,
-        val(wind, 16, "%.1f", w.windMs), net_data::windDirection(w.windDeg));
+    add(out, size, t("Ощущается %+.0f °C, ветер %s м/с %s\n", "Feels like %+.0f °C, wind %s m/s %s\n"),
+        w.feelsLikeC, val(wind, 16, "%.1f", w.windMs),
+        i18n::en() ? "" : net_data::windDirection(w.windDeg));
 }
 
 void markets(const state::Snapshot& s, char* out, size_t size) {
@@ -95,11 +102,11 @@ void markets(const state::Snapshot& s, char* out, size_t size) {
         }
         add(out, size, "\n");
         if (c.fearGreed >= 0) {
-            add(out, size, "Страх/жадность %d (%s)\n", c.fearGreed,
-                net_data::fearGreedRu(c.fearGreedText));
+            add(out, size, t("Страх/жадность %d (%s)\n", "Fear/greed %d (%s)\n"), c.fearGreed,
+                i18n::en() ? c.fearGreedText : net_data::fearGreedRu(c.fearGreedText));
         }
     } else {
-        add(out, size, "💰 Крипта: нет данных\n");
+        add(out, size, "%s", t("💰 Крипта: нет данных\n", "💰 Crypto: no data\n"));
     }
     const net_data::Currency& fx = s.currency;
     if (fx.valid) {
@@ -125,7 +132,7 @@ void full(const state::Snapshot& s, char* out, size_t size) {
     markets(s, part, sizeof(part));
     add(out, size, "%s", part);
     if (!s.usbPower) {
-        add(out, size, "\n🔋 Работаю от аккумулятора\n");
+        add(out, size, "%s", i18n::t("\n🔋 Работаю от аккумулятора\n", "\n🔋 Running on battery\n"));
     }
 }
 

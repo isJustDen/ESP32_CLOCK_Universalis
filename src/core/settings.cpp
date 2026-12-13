@@ -56,6 +56,8 @@ static const Field FIELDS[] = {
     {"lang", &Config::lang, false},
     {"cam", &Config::cam, false},
     {"mic", &Config::mic, false},
+    {"dim", &Config::dim, false},
+    {"dimbri", &Config::dimBri, false},
 };
 
 static Config s_config;

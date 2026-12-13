@@ -7,11 +7,20 @@
 namespace i18n {
 
 static volatile Lang s_lang = Lang::Ru;
+static volatile uint32_t s_seenVersion = UINT32_MAX;
 
-void refresh() { s_lang = settings::get().lang == "en" ? Lang::En : Lang::Ru; }
+void refresh() {
+    s_seenVersion = settings::version();
+    s_lang = settings::get().lang == "en" ? Lang::En : Lang::Ru;
+}
 
-Lang lang() { return s_lang; }
-bool en() { return s_lang == Lang::En; }
+// Язык перечитывается сам, когда настройки поменялись: бот, тревоги, экран
+// и веб всегда говорят на текущем языке без лишних вызовов refresh().
+Lang lang() {
+    if (settings::version() != s_seenVersion) refresh();
+    return s_lang;
+}
+bool en() { return lang() == Lang::En; }
 
 const char* weekday(int d) {
     static const char* const RU[7] = {"воскресенье", "понедельник", "вторник", "среда",

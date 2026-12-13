@@ -49,12 +49,30 @@ static void flushCb(lv_display_t* disp, const lv_area_t* area, uint8_t* px_map) 
 }
 
 // --- Ввод с тача ----------------------------------------------------------------
+static volatile uint32_t s_lastTouchMs = 0;
+static bool s_swallow = false;  // касание будит экран и дальше не идёт
+
+uint32_t lastTouchMs() { return s_lastTouchMs; }
+void poke() { s_lastTouchMs = millis(); }
+
 static void touchReadCb(lv_indev_t* indev, lv_indev_data_t* data) {
     (void)indev;
     uint16_t x = 0;
     uint16_t y = 0;
     // getTouch уже применяет калибровку и поворот экрана.
-    if (display::lcd().getTouch(&x, &y)) {
+    const bool touched = display::lcd().getTouch(&x, &y);
+    if (touched) {
+        s_lastTouchMs = millis();
+        // Экран притушен: первое касание только возвращает яркость, чтобы
+        // случайно не нажать кнопку, которую в полутьме не видно.
+        if (display::dimmed()) {
+            display::setDimmed(false);
+            s_swallow = true;
+        }
+    } else {
+        s_swallow = false;
+    }
+    if (touched && !s_swallow) {
         data->point.x = x;
         data->point.y = y;
         data->state = LV_INDEV_STATE_PRESSED;

@@ -23,10 +23,12 @@
 //    ui/screens/* (что показываем).
 //
 //  Как проверить:
-//    В углу экрана счётчик FPS и загрузки CPU (LV_USE_PERF_MONITOR).
-//    Ожидаемо при листании 20-30 FPS, в покое CPU единицы процентов.
+//    Для отладки: LV_USE_PERF_MONITOR 1 в include/lv_conf.h — в углу экрана
+//    FPS и загрузка CPU. Ожидаемо при листании 20-30 FPS.
 // =============================================================================
 #pragma once
+
+#include <stdint.h>
 
 namespace lvgl_port {
 
@@ -37,5 +39,11 @@ using BuildUiFn = void (*)();
 // Запускает LVGL и задачу ui. Дисплей и тач должны быть уже запущены
 // (display::begin, display::setupTouch). true = всё создано.
 bool start(BuildUiFn buildUi);
+
+// Когда последний раз касались экрана (millis). Для притушения (ui/app).
+uint32_t lastTouchMs();
+
+// «Как будто коснулись»: будильник и таймер будят притушенный экран.
+void poke();
 
 }  // namespace lvgl_port

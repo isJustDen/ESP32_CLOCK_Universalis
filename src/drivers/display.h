@@ -68,7 +68,14 @@ void setupTouch(bool forceCalibrate);
 // чтобы перекалибровать»).
 bool isTouched();
 
-// Яркость подсветки 0..255. 0 = выключена.
+// Яркость подсветки 0..255. 0 = выключена. Это «основная» яркость
+// (день/ночь, будильник, ползунок). Пока экран притушен, она запоминается
+// и включится при касании.
 void setBrightness(uint8_t level);
+
+// Притушить экран, когда его не трогают (ui/app): яркость не выше level.
+// setDimmed(false) — вернуть основную яркость.
+void setDimmed(bool on, uint8_t level = 20);
+bool dimmed();
 
 }  // namespace display

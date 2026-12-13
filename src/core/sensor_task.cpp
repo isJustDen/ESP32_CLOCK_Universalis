@@ -14,6 +14,7 @@
 #include "drivers/sgp41.h"
 #include "drivers/sps30.h"
 #include "core/alerts.h"
+#include "core/i18n.h"
 #include "pins.h"
 #include "radiation_alarm.h"
 #include "threshold_alert.h"
@@ -22,6 +23,8 @@
 #include <time.h>
 
 namespace sensor_task {
+
+using i18n::t;
 
 static constexpr uint32_t PERIOD_MS = 1000;          // шаг опроса
 static constexpr uint32_t RETRY_MS = 30000;          // повторный поиск датчика
@@ -92,7 +95,7 @@ public:
     PowerWatch() {
         pinMode(pins::USB_DET, INPUT);
         usb_ = digitalRead(pins::USB_DET) == HIGH;
-        alerts::info("ℹ️ AegisDesk включился. Причина: %s", resetReasonText());
+        alerts::info(t("ℹ️ AegisDesk включился. Причина: %s", "ℹ️ AegisDesk started. Reason: %s"), resetReasonText());
     }
 
     // Раз в секунду. Смена состояния должна продержаться 3 с (дребезг разъёма).
@@ -112,9 +115,10 @@ public:
         usb_ = usb;
         changingSince_ = 0;
         if (usb_) {
-            alerts::post("🔌 Питание от сети восстановлено");
+            alerts::post("%s", t("🔌 Питание от сети восстановлено", "🔌 Mains power is back"));
         } else {
-            alerts::post("🔋 Пропало питание от сети, работаю от аккумулятора");
+            alerts::post("%s", t("🔋 Пропало питание от сети, работаю от аккумулятора",
+                                 "🔋 Mains power lost, running on battery"));
         }
     }
 
@@ -123,15 +127,17 @@ public:
 private:
     static const char* resetReasonText() {
         switch (esp_reset_reason()) {
-            case ESP_RST_POWERON:  return "включение питания (свет выключали или подключили USB)";
-            case ESP_RST_SW:       return "перезагрузка командой";
-            case ESP_RST_PANIC:    return "сбой программы (смотри лог)";
+            case ESP_RST_POWERON:  return t("включение питания (свет выключали или подключили USB)",
+                                            "power-on (power was off or USB plugged in)");
+            case ESP_RST_SW:       return t("перезагрузка командой", "restart by command");
+            case ESP_RST_PANIC:    return t("сбой программы (смотри лог)", "program crash (see the log)");
             case ESP_RST_INT_WDT:
             case ESP_RST_TASK_WDT:
-            case ESP_RST_WDT:      return "сторожевой таймер (программа зависла)";
-            case ESP_RST_BROWNOUT: return "просадка питания (слабый блок питания или кабель)";
-            case ESP_RST_EXT:      return "кнопка сброса";
-            default:               return "другая";
+            case ESP_RST_WDT:      return t("сторожевой таймер (программа зависла)", "watchdog (program hung)");
+            case ESP_RST_BROWNOUT: return t("просадка питания (слабый блок питания или кабель)",
+                                            "brownout (weak power supply or cable)");
+            case ESP_RST_EXT:      return t("кнопка сброса", "reset button");
+            default:               return t("другая", "other");
         }
     }
 
@@ -195,15 +201,20 @@ static void serviceCo2(bool present, uint32_t measuringMs, int& ascApplied) {
     if (target == 0) return;
     s_co2CalTarget = 0;
     if (measuringMs < 3UL * 60UL * 1000UL) {
-        alerts::post("CO₂: калибровка не сделана — датчик должен мерить 3 минуты на свежем "
-                     "воздухе, прошло %lu с. Повтори позже.", (unsigned long)(measuringMs / 1000));
+        alerts::post(t("CO₂: калибровка не сделана — датчик должен мерить 3 минуты на свежем "
+                       "воздухе, прошло %lu с. Повтори позже.",
+                       "CO₂: not calibrated — the sensor must measure fresh air for 3 minutes, "
+                       "only %lu s passed. Try again later."),
+                     (unsigned long)(measuringMs / 1000));
         return;
     }
     int corr = 0;
     if (scd40::calibrate(target, corr)) {
-        alerts::post("✅ CO₂ откалиброван на %u ppm, поправка %+d ppm.", target, corr);
+        alerts::post(t("✅ CO₂ откалиброван на %u ppm, поправка %+d ppm.",
+                       "✅ CO₂ calibrated to %u ppm, correction %+d ppm."), target, corr);
     } else {
-        alerts::post("CO₂: датчик отказал в калибровке. Подожди 3 минуты и повтори.");
+        alerts::post("%s", t("CO₂: датчик отказал в калибровке. Подожди 3 минуты и повтори.",
+                             "CO₂: the sensor refused to calibrate. Wait 3 minutes and retry."));
     }
 }
 
@@ -287,11 +298,14 @@ static void taskBody(void*) {
         }
         const float threshold = alarm.threshold(baseline.value());
         if (ev == radiation::Event::AlarmStarted) {
-            alerts::post("☢️ РАДИАЦИЯ: %.1f мкР/ч, выше порога %.1f уже 3 минуты. "
-                         "Уйти из помещения, проверить источник.",
+            alerts::post(t("☢️ РАДИАЦИЯ: %.1f мкР/ч, выше порога %.1f уже 3 минуты. "
+                           "Уйти из помещения, проверить источник.",
+                           "☢️ RADIATION: %.1f µR/h, above the %.1f threshold for 3 minutes. "
+                           "Leave the room, check the source."),
                           rad.dynamicUrh, threshold);
         } else if (ev == radiation::Event::AlarmCleared) {
-            alerts::post("✅ Радиация: норма восстановлена, %.1f мкР/ч", rad.dynamicUrh);
+            alerts::post(t("✅ Радиация: норма восстановлена, %.1f мкР/ч", "✅ Radiation back to normal, %.1f µR/h"),
+                         rad.dynamicUrh);
         }
 
         // --- Оценка воздуха ---
@@ -306,16 +320,18 @@ static void taskBody(void*) {
 
         const threshold_alert::Event co2Ev = co2Alert.update(now, air.co2Ppm);
         if (co2Ev == threshold_alert::Event::Started) {
-            alerts::info("⚠️ CO₂ %.0f ppm уже 5 минут. Проветрить.", air.co2Ppm);
+            alerts::info(t("⚠️ CO₂ %.0f ppm уже 5 минут. Проветрить.", "⚠️ CO₂ %.0f ppm for 5 minutes. Air the room."),
+                         air.co2Ppm);
         } else if (co2Ev == threshold_alert::Event::Cleared) {
-            alerts::info("✅ CO₂ в норме: %.0f ppm", air.co2Ppm);
+            alerts::info(t("✅ CO₂ в норме: %.0f ppm", "✅ CO₂ is normal: %.0f ppm"), air.co2Ppm);
         }
         const threshold_alert::Event pmEv = pmAlert.update(now, air.pm25);
         if (pmEv == threshold_alert::Event::Started) {
-            alerts::info("⚠️ Пыль PM2.5 %.0f мкг/м³ уже 5 минут. Закрыть окно, включить очиститель.",
+            alerts::info(t("⚠️ Пыль PM2.5 %.0f мкг/м³ уже 5 минут. Закрыть окно, включить очиститель.",
+                           "⚠️ Dust PM2.5 %.0f µg/m³ for 5 minutes. Close the window, turn on the purifier."),
                          air.pm25);
         } else if (pmEv == threshold_alert::Event::Cleared) {
-            alerts::info("✅ Пыль в норме: PM2.5 %.0f мкг/м³", air.pm25);
+            alerts::info(t("✅ Пыль в норме: PM2.5 %.0f мкг/м³", "✅ Dust is normal: PM2.5 %.0f µg/m³"), air.pm25);
         }
         power.update(now);
 

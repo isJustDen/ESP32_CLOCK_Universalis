@@ -11,6 +11,7 @@
 #include <time.h>
 
 #include "core/alerts.h"
+#include "core/i18n.h"
 #include "core/sensor_task.h"
 #include "core/settings.h"
 #include "core/state.h"
@@ -75,17 +76,20 @@ static bool quietNow(const settings::Config& cfg) {
                           static_cast<uint16_t>(t.tm_hour * 60 + t.tm_min));
 }
 
+using i18n::t;
+
 // /alarm — показать, /alarm 7:00 — поставить, /alarm off — выключить,
 // /alarm stop — заглушить звонящий.
 static void alarmCommand(const char* arg, char* reply, size_t size) {
     if (strcmp(arg, "stop") == 0) {
         alarm_radio::stop();
-        snprintf(reply, size, alarm_radio::ringing() ? "⏰ Выключаю будильник" : "Будильник сейчас не звонит");
+        snprintf(reply, size, "%s", alarm_radio::ringing() ? t("⏰ Выключаю будильник", "⏰ Stopping the alarm")
+                                                           : t("Будильник сейчас не звонит", "The alarm is not ringing"));
         return;
     }
     if (strcmp(arg, "off") == 0) {
         settings::set("alarm", "");
-        snprintf(reply, size, "⏰ Будильник выключен");
+        snprintf(reply, size, "%s", t("⏰ Будильник выключен", "⏰ Alarm is off"));
         return;
     }
     if (*arg != '\0') {
@@ -93,12 +97,17 @@ static void alarmCommand(const char* arg, char* reply, size_t size) {
     }
     const settings::Config cfg = settings::get();
     if (cfg.alarm.length() == 0) {
-        snprintf(reply, size, "⏰ Будильник выключен. Поставить: /alarm 7:00 (дни — настройка alarmdays)");
+        snprintf(reply, size, "%s", t("⏰ Будильник выключен. Поставить: /alarm 7:00 (дни — настройка alarmdays)",
+                                      "⏰ Alarm is off. Set: /alarm 7:00 (days — the alarmdays setting)"));
     } else {
-        snprintf(reply, size, "⏰ Будильник %s, дни %s, станция %s.%s Выключить: /alarm off",
-                 cfg.alarm.c_str(), cfg.alarmDays.length() ? cfg.alarmDays.c_str() : "каждый день",
+        snprintf(reply, size, t("⏰ Будильник %s, дни %s, станция %s.%s Выключить: /alarm off",
+                                "⏰ Alarm %s, days %s, station %s.%s Turn off: /alarm off"),
+                 cfg.alarm.c_str(),
+                 cfg.alarmDays.length() ? cfg.alarmDays.c_str() : t("каждый день", "every day"),
                  cfg.alarmStation.length() ? cfg.alarmStation.c_str() : "1",
-                 *arg != '\0' && !alarm_clock_valid(cfg) ? " ⚠️ Время не понял, нужно вида 7:00." : "");
+                 *arg != '\0' && !alarm_clock_valid(cfg)
+                     ? t(" ⚠️ Время не понял, нужно вида 7:00.", " ⚠️ Could not read the time, use 7:00.")
+                     : "");
     }
 }
 
@@ -106,32 +115,38 @@ static void muteCommand(const char* arg, char* reply, size_t size) {
     const time_t now = time(nullptr);
     if (*arg == '\0') {
         if (s_muteUntil != 0 && now >= MIN_VALID_TIME && static_cast<uint32_t>(now) < s_muteUntil) {
-            snprintf(reply, size, "🔕 Тихо ещё %lu мин. Включить: /mute off",
+            snprintf(reply, size, t("🔕 Тихо ещё %lu мин. Включить: /mute off",
+                                    "🔕 Muted for %lu more min. Unmute: /mute off"),
                      (unsigned long)((s_muteUntil - now) / 60));
         } else {
-            snprintf(reply, size, "Не беспокоить: /mute 8h, /mute 30m, /mute off. "
-                                  "Радиация и питание приходят всегда.");
+            snprintf(reply, size, "%s", t("Не беспокоить: /mute 8h, /mute 30m, /mute off. "
+                                          "Радиация и питание приходят всегда.",
+                                          "Do not disturb: /mute 8h, /mute 30m, /mute off. "
+                                          "Radiation and power alerts always come."));
         }
         return;
     }
     const int32_t sec = telegram_data::parseDuration(arg);
     if (sec < 0) {
-        snprintf(reply, size, "Не понял срок. Примеры: /mute 8h, /mute 30m, /mute 2d, /mute off");
+        snprintf(reply, size, "%s", t("Не понял срок. Примеры: /mute 8h, /mute 30m, /mute 2d, /mute off",
+                                      "Could not read the duration. Examples: /mute 8h, /mute 30m, /mute 2d, /mute off"));
         return;
     }
     if (sec > 0 && now < MIN_VALID_TIME) {
-        snprintf(reply, size, "Время ещё не известно, /mute пока не работает");
+        snprintf(reply, size, "%s", t("Время ещё не известно, /mute пока не работает",
+                                      "The time is not known yet, /mute does not work"));
         return;
     }
     s_muteUntil = sec == 0 ? 0 : static_cast<uint32_t>(now) + sec;
     saveMute();
     if (sec == 0) {
-        snprintf(reply, size, "🔔 Сообщения снова приходят");
+        snprintf(reply, size, "%s", t("🔔 Сообщения снова приходят", "🔔 Messages are back on"));
     } else {
         struct tm t;
         const time_t until = s_muteUntil;
         localtime_r(&until, &t);
-        snprintf(reply, size, "🔕 Тихо до %02d:%02d %02d.%02d. Радиация и питание — всё равно сразу.",
+        snprintf(reply, size, i18n::t("🔕 Тихо до %02d:%02d %02d.%02d. Радиация и питание — всё равно сразу.",
+                                "🔕 Muted until %02d:%02d %02d.%02d. Radiation and power alerts still come at once."),
                  t.tm_hour, t.tm_min, t.tm_mday, t.tm_mon + 1);
     }
 }
@@ -187,14 +202,14 @@ static const char* sendPhoto(const String& token, int64_t chatId) {
     if (body == nullptr || headLen == 0) {
         camera::release(fb);
         heap_caps_free(body);
-        return "Не хватило памяти под снимок";
+        return i18n::t("Не хватило памяти под снимок", "Not enough memory for the photo");
     }
     memcpy(body, head, headLen);
     memcpy(body + headLen, fb->buf, fb->len);
     memcpy(body + headLen + fb->len, tail, tailLen);
     camera::release(fb);
 
-    const char* result = "Снимок не отправился, попробуй ещё раз";
+    const char* result = i18n::t("Снимок не отправился, попробуй ещё раз", "The photo was not sent, try again");
     if (s_http.begin(s_client, apiUrl(token, "sendPhoto"))) {
         s_http.addHeader("Content-Type", "multipart/form-data; boundary=" TELEGRAM_PHOTO_BOUNDARY);
         const int code = s_http.POST(body, total);
@@ -227,12 +242,12 @@ static void radioCommand(const char* arg, char* reply, size_t size) {
     const state::Snapshot s = state::get();
     if (strcmp(arg, "off") == 0 || strcmp(arg, "stop") == 0) {
         audio::radioStop();
-        snprintf(reply, size, "Радио выключаю");
+        snprintf(reply, size, "%s", t("Радио выключаю", "Stopping the radio"));
         return;
     }
     if (strcmp(arg, "next") == 0) {
         audio::radioNext(1);
-        snprintf(reply, size, "Следующая станция");
+        snprintf(reply, size, "%s", t("Следующая станция", "Next station"));
         return;
     }
     const int n = atoi(arg);
@@ -240,16 +255,17 @@ static void radioCommand(const char* arg, char* reply, size_t size) {
         char name[32];
         audio::stationName(n - 1, name, sizeof(name));
         audio::radioPlay(n - 1);
-        snprintf(reply, size, "Включаю %d. %s", n, name);
+        snprintf(reply, size, t("Включаю %d. %s", "Playing %d. %s"), n, name);
         return;
     }
     reply[0] = '\0';
     size_t used = 0;
     used += snprintf(reply + used, size - used, "%s\n",
-                     s.radioIndex >= 0 ? "📻 Сейчас играет:" : "📻 Радио выключено. Станции:");
+                     s.radioIndex >= 0 ? t("📻 Сейчас играет:", "📻 Now playing:")
+                                       : t("📻 Радио выключено. Станции:", "📻 Radio is off. Stations:"));
     if (s.radioIndex >= 0) {
-        used += snprintf(reply + used, size - used, "%s%s%s\n\nСтанции:\n", s.radioName,
-                         s.streamTitle[0] ? " — " : "", s.streamTitle);
+        used += snprintf(reply + used, size - used, "%s%s%s\n\n%s\n", s.radioName,
+                         s.streamTitle[0] ? " — " : "", s.streamTitle, t("Станции:", "Stations:"));
     }
     for (int i = 0; i < audio::stationCount() && used < size; ++i) {
         char name[32];
@@ -257,7 +273,8 @@ static void radioCommand(const char* arg, char* reply, size_t size) {
         used += snprintf(reply + used, size - used, "/radio %d — %s\n", i + 1, name);
     }
     if (used < size) {
-        snprintf(reply + used, size - used, "/radio next, /radio off, громкость: /vol 12");
+        snprintf(reply + used, size - used, "%s", t("/radio next, /radio off, громкость: /vol 12",
+                                                    "/radio next, /radio off, volume: /vol 12"));
     }
 }
 
@@ -279,17 +296,19 @@ static void handleCommand(const String& token, int64_t chatId, const char* text)
         report::markets(s, reply, sizeof(reply));
     } else if (strcmp(cmd, "refresh") == 0) {
         net_task::requestRefresh();
-        snprintf(reply, sizeof(reply), "Обновляю погоду и рынки, через минуту /status");
+        snprintf(reply, sizeof(reply), "%s", t("Обновляю погоду и рынки, через минуту /status",
+                                               "Updating weather and markets, /status in a minute"));
     } else if (strcmp(cmd, "radio") == 0) {
         radioCommand(argOf(text), reply, sizeof(reply));
     } else if (strcmp(cmd, "vol") == 0) {
         const char* arg = argOf(text);
         if (*arg == '\0') {
-            snprintf(reply, sizeof(reply), "Громкость %d из 21. Изменить: /vol 12", s.volume);
+            snprintf(reply, sizeof(reply), t("Громкость %d из 21. Изменить: /vol 12",
+                                             "Volume %d of 21. Change: /vol 12"), s.volume);
         } else {
             const int v = constrain(atoi(arg), 0, 21);
             audio::setVolume(v);
-            snprintf(reply, sizeof(reply), "Громкость %d", v);
+            snprintf(reply, sizeof(reply), t("Громкость %d", "Volume %d"), v);
         }
     } else if (strcmp(cmd, "photo") == 0) {
         const char* err = sendPhoto(token, chatId);
@@ -306,19 +325,43 @@ static void handleCommand(const String& token, int64_t chatId, const char* text)
         // сдвинула бы все показания CO₂.
         const int ppm = atoi(argOf(text));
         if (ppm < 380 || ppm > 2000) {
-            snprintf(reply, sizeof(reply),
-                     "Калибровка CO₂: вынести часы на улицу или к открытому окну на 5 минут, "
-                     "затем /calibrate 420. Ответ придёт через пару секунд.");
+            snprintf(reply, sizeof(reply), "%s",
+                     t("Калибровка CO₂: вынести часы на улицу или к открытому окну на 5 минут, "
+                       "затем /calibrate 420. Ответ придёт через пару секунд.",
+                       "CO₂ calibration: put the clock outside or by an open window for 5 minutes, "
+                       "then /calibrate 420. The answer comes in a few seconds."));
         } else {
             sensor_task::requestCo2Calibration(static_cast<uint16_t>(ppm));
-            snprintf(reply, sizeof(reply), "Калибрую CO₂ на %d ppm...", ppm);
+            snprintf(reply, sizeof(reply), t("Калибрую CO₂ на %d ppm...", "Calibrating CO₂ to %d ppm..."), ppm);
         }
+    } else if (strcmp(cmd, "lang") == 0) {
+        const char* arg = argOf(text);
+        if (strcmp(arg, "ru") == 0 || strcmp(arg, "en") == 0) settings::set("lang", arg);
+        snprintf(reply, sizeof(reply), "%s", t("Язык: русский. English: /lang en",
+                                               "Language: English. Русский: /lang ru"));
     } else if (strcmp(cmd, "test") == 0) {
-        alerts::post("🧪 Проверка тревог: если ты это читаешь, тревоги доходят");
-        snprintf(reply, sizeof(reply), "Проверочная тревога поставлена в очередь");
+        alerts::post("%s", t("🧪 Проверка тревог: если ты это читаешь, тревоги доходят",
+                             "🧪 Alert test: if you read this, alerts get through"));
+        snprintf(reply, sizeof(reply), "%s", t("Проверочная тревога поставлена в очередь", "Test alert queued"));
     } else {
         // /start, /help и всё непонятное — список команд.
-        snprintf(reply, sizeof(reply),
+        snprintf(reply, sizeof(reply), "%s", i18n::en() ?
+                 "AegisDesk here. Commands:\n"
+                 "/status — full summary\n"
+                 "/air — room air\n"
+                 "/rad — radiation\n"
+                 "/weather — weather\n"
+                 "/markets — crypto and exchange rates\n"
+                 "/refresh — update internet data\n"
+                 "/radio — radio: list, /radio 2, /radio next, /radio off\n"
+                 "/vol — volume 0..21, e.g. /vol 12\n"
+                 "/photo — camera snapshot (if the camera is allowed)\n"
+                 "/alarm — radio alarm: /alarm 7:00, /alarm off, /alarm stop\n"
+                 "/mute — do not disturb: /mute 8h, /mute off\n"
+                 "/calibrate — CO₂ calibration in fresh air\n"
+                 "/lang — language: /lang ru, /lang en\n"
+                 "/test — test alert\n\n"
+                 "Alerts (CO₂, dust, radiation, power) come by themselves." :
                  "AegisDesk на связи. Команды:\n"
                  "/status — полная сводка\n"
                  "/air — воздух в комнате\n"
@@ -328,10 +371,11 @@ static void handleCommand(const String& token, int64_t chatId, const char* text)
                  "/refresh — обновить данные из интернета\n"
                  "/radio — радио: список, /radio 2, /radio next, /radio off\n"
                  "/vol — громкость 0..21, например /vol 12\n"
-                 "/photo — снимок с камеры (если тумблер камеры включён)\n"
+                 "/photo — снимок с камеры (если камера разрешена)\n"
                  "/alarm — будильник с радио: /alarm 7:00, /alarm off, /alarm stop\n"
                  "/mute — не беспокоить: /mute 8h, /mute off\n"
                  "/calibrate — калибровка CO₂ на свежем воздухе\n"
+                 "/lang — язык: /lang ru, /lang en\n"
                  "/test — проверочная тревога\n\n"
                  "Тревоги (CO₂, пыль, радиация, питание) приходят сами.");
     }

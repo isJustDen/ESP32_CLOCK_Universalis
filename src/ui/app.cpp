@@ -11,6 +11,7 @@
 #include "drivers/display.h"
 #include "services/alarm_radio.h"
 #include "ui/fonts.h"
+#include "ui/lvgl_port.h"
 #include "ui/pages/pages.h"
 #include "ui/theme.h"
 
@@ -78,6 +79,7 @@ static int s_panelCount = 0;
 static bool s_rebuild = false;
 static int32_t s_lastEncoder = 0;
 static int s_page = 0;
+static i18n::Lang s_builtLang = i18n::Lang::Ru;  // на каком языке собран интерфейс
 
 static void showPage(int idx) {
     if (idx < 0 || idx >= PAGE_COUNT) return;
@@ -152,6 +154,27 @@ static void updateAlarmOverlay() {
     }
 }
 
+// --- Притушение экрана --------------------------------------------------------------
+// Через dim минут без касаний яркость падает до dimbri (ночью она и так ниже —
+// тогда ничего не меняется). Касание возвращает яркость (ui/lvgl_port).
+// Будильник звонит — экран не тушим.
+static void updateDim() {
+    static uint32_t seenVersion = UINT32_MAX;
+    static uint32_t dimAfterMs = 2 * 60000;
+    static uint8_t dimLevel = 20;
+    if (settings::version() != seenVersion) {
+        seenVersion = settings::version();
+        const settings::Config cfg = settings::get();
+        const long minutes = cfg.dim.length() ? cfg.dim.toInt() : 2;
+        dimAfterMs = minutes > 0 ? static_cast<uint32_t>(minutes) * 60000 : 0;
+        const long lvl = cfg.dimBri.toInt();
+        dimLevel = static_cast<uint8_t>(lvl >= 1 && lvl <= 255 ? lvl : 20);
+    }
+    if (alarm_radio::ringing()) lvgl_port::poke();
+    const bool want = dimAfterMs > 0 && millis() - lvgl_port::lastTouchMs() >= dimAfterMs;
+    if (want != display::dimmed()) display::setDimmed(want, dimLevel);
+}
+
 static void tick(lv_timer_t*) {
     if (s_rebuild) {
         s_rebuild = false;
@@ -170,14 +193,13 @@ static void tick(lv_timer_t*) {
         }
     }
     // Язык поменяли в вебе или монитором порта — пересобрать.
-    const i18n::Lang before = i18n::lang();
-    i18n::refresh();
-    if (i18n::lang() != before) {
+    if (i18n::lang() != s_builtLang) {
         buildAll();
         return;
     }
     updateBar();
     updateAlarmOverlay();
+    updateDim();
     for (Entry& en : s_entries) {
         if (en.fn != nullptr) en.fn();
     }
@@ -191,6 +213,7 @@ static void buildAll() {
     lv_obj_clean(lv_layer_top());
     lv_obj_clean(scr);
     i18n::refresh();
+    s_builtLang = i18n::lang();
     theme::apply(scr);
     lv_obj_set_scrollable(scr, false);
 

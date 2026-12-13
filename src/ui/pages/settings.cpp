@@ -31,6 +31,8 @@ static lv_obj_t* s_briNight = nullptr;
 static lv_obj_t* s_nightFrom = nullptr;
 static lv_obj_t* s_nightTo = nullptr;
 static lv_obj_t* s_leds = nullptr;
+static lv_obj_t* s_dim = nullptr;
+static lv_obj_t* s_dimLabel = nullptr;
 
 static lv_obj_t* slider(lv_obj_t* parent, int lo, int hi, int value) {
     lv_obj_t* s = lv_slider_create(parent);
@@ -71,7 +73,18 @@ static void screenSaveCb(lv_event_t*) {
     const int from = lv_roller_get_selected(s_nightFrom), to = lv_roller_get_selected(s_nightTo);
     settings::set("night", from == to ? String() : String(from) + "-" + String(to));
     settings::set("leds", String(lv_slider_get_value(s_leds)));
+    settings::set("dim", String(lv_slider_get_value(s_dim)));
     app::closePanel();
+}
+
+static void dimLabelCb(lv_event_t*) {
+    const int m = lv_slider_get_value(s_dim);
+    if (m == 0) {
+        lv_label_set_text(s_dimLabel, t("Притушать экран: никогда", "Dim the screen: never"));
+    } else {
+        lv_label_set_text_fmt(s_dimLabel, t("Притушать экран через %d мин без касаний",
+                                            "Dim the screen after %d min without touch"), m);
+    }
 }
 
 static void openScreen() {
@@ -102,6 +115,11 @@ static void openScreen() {
     theme::label(c, fonts::small(), theme::muted(),
                  t("Светодиодов в ленте (0 — лента выключена)", "LEDs in the strip (0 = off)"));
     s_leds = slider(c, 0, 60, cfg.leds.toInt());
+
+    s_dimLabel = theme::label(c, fonts::small(), theme::muted(), "");
+    s_dim = slider(c, 0, 30, cfg.dim.length() ? cfg.dim.toInt() : 2);
+    lv_obj_add_event_cb(s_dim, dimLabelCb, LV_EVENT_VALUE_CHANGED, nullptr);
+    dimLabelCb(nullptr);
 
     lv_obj_t* save = theme::button(c, t("Сохранить", "Save"), screenSaveCb);
     lv_obj_set_width(save, 440);

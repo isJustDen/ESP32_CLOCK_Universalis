@@ -193,8 +193,30 @@ void setupTouch(bool forceCalibrate) {
     prefs.end();
 }
 
-void setBrightness(uint8_t level) {
-    lcd().setBrightness(level);
+// Основная яркость и притушение. Меняют из разных задач (ui, ночной режим,
+// будильник): одно 8-битное значение пишется целиком, гонка безвредна —
+// в худшем случае следующий вызов поставит правильное.
+static volatile uint8_t s_base = 200;
+static volatile bool s_dimmed = false;
+static volatile uint8_t s_dimLevel = 20;
+
+static void applyBrightness() {
+    const uint8_t base = s_base;
+    lcd().setBrightness(s_dimmed && s_dimLevel < base ? s_dimLevel : base);
 }
+
+void setBrightness(uint8_t level) {
+    s_base = level;
+    applyBrightness();
+}
+
+void setDimmed(bool on, uint8_t level) {
+    if (on == s_dimmed && level == s_dimLevel) return;
+    s_dimmed = on;
+    s_dimLevel = level;
+    applyBrightness();
+}
+
+bool dimmed() { return s_dimmed; }
 
 }  // namespace display

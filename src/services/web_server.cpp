@@ -366,6 +366,9 @@ static const FieldLabel FIELD_LABELS[] = {
      "Alarm station: number in the radio list (empty = 1)"},
     {"lang", "Язык: ru или en (пусто = ru)", "Language: ru or en (empty = ru)"},
     {"cam", "Камера без тумблера: 1 — разрешена, пусто — выключена", "Camera without switch: 1 = allowed, empty = off"},
+    {"dim", "Притушить экран через N минут без касаний (0 — никогда, пусто = 2)",
+     "Dim the screen after N minutes without touch (0 = never, empty = 2)"},
+    {"dimbri", "Яркость притушенного экрана 1–255 (пусто = 20)", "Dimmed screen brightness 1–255 (empty = 20)"},
     {"mic", "Микрофон без тумблера: 0 — выключен, пусто — разрешён", "Microphone without switch: 0 = off, empty = allowed"},
 };
 

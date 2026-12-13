@@ -7,6 +7,7 @@
 
 #include "alarm_clock.h"
 #include "core/alerts.h"
+#include "core/i18n.h"
 #include "core/settings.h"
 #include "core/state.h"
 #include "drivers/display.h"
@@ -67,7 +68,8 @@ static void taskBody(void*) {
             display::setBrightness(static_cast<uint8_t>(briFrom));
             Serial.printf("Будильник: %02d:%02d, станция %d\n", t.tm_hour, t.tm_min, station);
             if (!s.wifiConnected) {
-                alerts::post("⏰ Будильник: нет интернета, радио не заиграет");
+                alerts::post("%s", i18n::t("⏰ Будильник: нет интернета, радио не заиграет",
+                                           "⏰ Alarm: no internet, the radio will not play"));
             }
             continue;
         }

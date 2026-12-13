@@ -15,6 +15,7 @@
 #include "services/audio.h"
 #include "ui/app.h"
 #include "ui/fonts.h"
+#include "ui/lvgl_port.h"
 #include "ui/pages/pages.h"
 #include "ui/theme.h"
 
@@ -53,6 +54,7 @@ static void finished() {
     s_leftS = s_setS;
     Serial.println("Таймер: время вышло");
     audio::radioPlay(-1);
+    lvgl_port::poke();  // разбудить притушенный экран
     lv_obj_t* o = lv_obj_create(lv_layer_top());
     lv_obj_remove_style_all(o);
     lv_obj_set_size(o, 480, 320);

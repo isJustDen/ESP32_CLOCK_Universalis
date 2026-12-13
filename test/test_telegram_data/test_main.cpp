@@ -73,6 +73,33 @@ static void test_command_of() {
     TEST_ASSERT_EQUAL_STRING("", cmd);
 }
 
+static void test_photo_head_and_tail() {
+    char head[512];
+    const size_t n = buildPhotoHead(42, "Снимок", head, sizeof(head));
+    TEST_ASSERT_TRUE(n > 0);
+    TEST_ASSERT_EQUAL(n, strlen(head));
+    TEST_ASSERT_NOT_NULL(strstr(head, "name=\"chat_id\"\r\n\r\n42\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(head, "Снимок"));
+    // Заголовок кончается пустой строкой: дальше сразу байты JPEG.
+    TEST_ASSERT_EQUAL_STRING("Content-Type: image/jpeg\r\n\r\n",
+                             head + n - strlen("Content-Type: image/jpeg\r\n\r\n"));
+    TEST_ASSERT_NOT_NULL(strstr(photoTail(), "--" TELEGRAM_PHOTO_BOUNDARY "--"));
+    char tiny[16];
+    TEST_ASSERT_EQUAL(0, buildPhotoHead(42, "", tiny, sizeof(tiny)));
+}
+
+static void test_local_addresses() {
+    TEST_ASSERT_TRUE(isLocalIPv4(192, 168));
+    TEST_ASSERT_TRUE(isLocalIPv4(10, 0));
+    TEST_ASSERT_TRUE(isLocalIPv4(172, 16));
+    TEST_ASSERT_TRUE(isLocalIPv4(172, 31));
+    TEST_ASSERT_TRUE(isLocalIPv4(100, 101));  // Tailscale
+    TEST_ASSERT_FALSE(isLocalIPv4(172, 32));
+    TEST_ASSERT_FALSE(isLocalIPv4(100, 63));
+    TEST_ASSERT_FALSE(isLocalIPv4(8, 8));
+    TEST_ASSERT_FALSE(isLocalIPv4(192, 169));
+}
+
 static int runAll() {
     UNITY_BEGIN();
     RUN_TEST(test_parse_two_messages);
@@ -80,6 +107,8 @@ static int runAll() {
     RUN_TEST(test_empty_and_error);
     RUN_TEST(test_build_send_message_escapes);
     RUN_TEST(test_command_of);
+    RUN_TEST(test_photo_head_and_tail);
+    RUN_TEST(test_local_addresses);
     return UNITY_END();
 }
 

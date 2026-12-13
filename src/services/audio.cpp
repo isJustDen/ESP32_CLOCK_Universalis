@@ -18,6 +18,7 @@
 #include "drivers/pcf8574.h"
 #include "pins.h"
 #include "services/voice.h"
+#include "services/wake_word.h"
 
 namespace audio {
 
@@ -182,6 +183,24 @@ static void applyVolume(int v) {
 // --- Микрофон --------------------------------------------------------------------------------
 // I2S1, ведомый: такт BCLK/WS приходит с I2S0 (усилитель) по тем же ножкам.
 static i2s_chan_handle_t s_mic = nullptr;
+// Микрофон читают двое: слово-активатор (постоянно) и запись вопроса.
+// Мьютекс — чтобы не читали одновременно; на время записи вопроса
+// слово-активатор просто ждёт.
+static SemaphoreHandle_t s_micMutex = nullptr;
+static bool s_micOn = false;  // канал I2S1 включён (под мьютексом)
+
+static void micSetEnabled(bool on) {
+    xSemaphoreTake(s_micMutex, portMAX_DELAY);
+    if (on != s_micOn && s_mic != nullptr) {
+        if (on) {
+            i2s_channel_enable(s_mic);
+        } else {
+            i2s_channel_disable(s_mic);
+        }
+        s_micOn = on;
+    }
+    xSemaphoreGive(s_micMutex);
+}
 
 static bool micBegin() {
     i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_SLAVE);
@@ -224,7 +243,11 @@ static uint8_t* recordPhrase(size_t& wavSize) {
     audio_dsp::PhraseDetector phrase;
     using St = audio_dsp::PhraseDetector::State;
 
-    i2s_channel_enable(s_mic);
+    xSemaphoreTake(s_micMutex, portMAX_DELAY);
+    const bool wasOn = s_micOn;
+    if (!wasOn) {
+        i2s_channel_enable(s_mic);
+    }
     St st = St::Calibrating;
     float peakDb = -90.0f;
     while (st == St::Calibrating || st == St::Waiting || st == St::Speaking) {
@@ -244,7 +267,10 @@ static uint8_t* recordPhrase(size_t& wavSize) {
             st = St::TooLong;
         }
     }
-    i2s_channel_disable(s_mic);
+    if (!wasOn) {
+        i2s_channel_disable(s_mic);
+    }
+    xSemaphoreGive(s_micMutex);
 
     Serial.printf("Микрофон: %.1f с, пик %.0f дБ, порог речи %.0f дБ\n",
                   (float)samples / REC_RATE, peakDb, phrase.thresholdDb());
@@ -295,6 +321,7 @@ static void startListening() {
             snprintf(st.voiceReply, sizeof(st.voiceReply), "Ничего не услышал");
         });
         send(CmdType::AnswerDone);
+        wake_word::rearm();
         return;
     }
     setMode(SoundMode::Thinking);
@@ -305,7 +332,41 @@ static void startListening() {
         heap_caps_free(wav);
         send(CmdType::AnswerDone);
     }
+    wake_word::rearm();  // ESP-SR после слова сам перестаёт его искать
 }
+
+// --- Слово-активатор ------------------------------------------------------------------------
+// Источник звука для ESP-SR: 16 кГц, 16 бит, моно, ровно len байт.
+static esp_err_t wakeFill(void* out, size_t len, size_t* bytesRead) {
+    static audio_dsp::Decimator dec;
+    static int32_t raw[1536];
+    xSemaphoreTake(s_micMutex, portMAX_DELAY);
+    if (!s_micOn) {
+        xSemaphoreGive(s_micMutex);
+        *bytesRead = 0;
+        return ESP_FAIL;  // ESP-SR подождёт 100 мс и спросит снова
+    }
+    int16_t* dst = static_cast<int16_t*>(out);
+    const size_t need = len / sizeof(int16_t);
+    size_t done = 0;
+    while (done < need) {
+        // 3 отсчёта 48 кГц на 1 отсчёт 16 кГц; кратно 3 — выход ровно в 3 раза меньше.
+        const size_t want = (need - done) * 3 < 1536 ? (need - done) * 3 : 1536;
+        size_t bytes = 0;
+        if (i2s_channel_read(s_mic, raw, want * sizeof(int32_t), &bytes, pdMS_TO_TICKS(200)) !=
+                ESP_OK ||
+            bytes == 0) {
+            break;
+        }
+        done += dec.process(raw, bytes / sizeof(int32_t), dst + done, need - done);
+    }
+    xSemaphoreGive(s_micMutex);
+    *bytesRead = done * sizeof(int16_t);
+    return done == need ? ESP_OK : ESP_FAIL;
+}
+
+// Слово услышано (вызывается из задачи ESP-SR) — как долгое нажатие.
+static void onWake() { listen(); }
 
 // Ответ закончился (или его не было): вернуть радио, если играло.
 static void finishAnswer() {
@@ -408,6 +469,7 @@ static void taskBody(void*) {
     // Порядок важен: сначала микрофон (ведомый), потом усилитель (ведущий),
     // потом разрешить вход на общих ножках такта — иначе ведущий отключит
     // их как входы и микрофон не услышит такт.
+    s_micMutex = xSemaphoreCreateMutex();
     const bool micOk = micBegin();
     s_audio = new Audio(I2S_NUM_0);
     Audio::audio_info_callback = onAudioInfo;
@@ -419,6 +481,15 @@ static void taskBody(void*) {
     applyVolume(cfg.volume.length() > 0 ? cfg.volume.toInt() : 10);
     Serial.printf("Звук: усилитель %s, микрофон %s, станций %d\n", ampOk ? "готов" : "ОШИБКА",
                   micOk ? "готов" : "ОШИБКА", stationCount());
+
+    // Слово-активатор: запускаем один раз; дальше только пауза/продолжение.
+    // Модель не прошита или set wake 0 — работает как раньше, по энкодеру.
+    const bool wakeAvailable = micOk && wake_word::start(wakeFill, onWake);
+    bool wakeActive = false;
+    if (wakeAvailable) {
+        wake_word::pause();  // включит цикл ниже, если тумблер микрофона включён
+    }
+    uint32_t lastWakeCheckMs = 0;
 
     EncoderWatch enc{};
     {
@@ -451,6 +522,24 @@ static void taskBody(void*) {
                 loadStations(fresh);
             }
             cfg = fresh;
+        }
+
+        // Слово-активатор слушает, только если тумблер микрофона включён
+        // и не выключено настройкой wake. Иначе микрофон не читается вовсе.
+        if (wakeAvailable && now - lastWakeCheckMs >= 200) {
+            lastWakeCheckMs = now;
+            const bool want = state::get().micSwitchOn && cfg.wake != "0";
+            if (want != wakeActive) {
+                wakeActive = want;
+                if (want) {
+                    micSetEnabled(true);
+                    wake_word::resume();
+                } else {
+                    wake_word::pause();
+                    micSetEnabled(false);
+                }
+                Serial.printf("Слово-активатор: %s\n", want ? "слушаю" : "выключен");
+            }
         }
 
         // Громкость в NVS не на каждый щелчок энкодера (износ флеш), а когда крутить перестали.

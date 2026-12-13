@@ -2,6 +2,8 @@
 
 #include "telegram_data.h"
 
+#include <stdio.h>
+
 #include <ArduinoJson.h>
 #include <string.h>
 
@@ -83,6 +85,35 @@ void commandOf(const char* text, char* out, size_t outSize) {
         out[n++] = c;
     }
     out[n] = '\0';
+}
+
+size_t buildPhotoHead(int64_t chatId, const char* caption, char* out, size_t outSize) {
+    // Подпись — простой текст формы, экранировать не нужно; только
+    // ограничиваем длину (Telegram принимает до 1024 символов).
+    const int n = snprintf(out, outSize,
+                           "--" TELEGRAM_PHOTO_BOUNDARY "\r\n"
+                           "Content-Disposition: form-data; name=\"chat_id\"\r\n\r\n"
+                           "%lld\r\n"
+                           "--" TELEGRAM_PHOTO_BOUNDARY "\r\n"
+                           "Content-Disposition: form-data; name=\"caption\"\r\n\r\n"
+                           "%.900s\r\n"
+                           "--" TELEGRAM_PHOTO_BOUNDARY "\r\n"
+                           "Content-Disposition: form-data; name=\"photo\"; filename=\"photo.jpg\"\r\n"
+                           "Content-Type: image/jpeg\r\n\r\n",
+                           (long long)chatId, caption != nullptr ? caption : "");
+    if (n <= 0 || static_cast<size_t>(n) >= outSize) {
+        return 0;
+    }
+    return static_cast<size_t>(n);
+}
+
+const char* photoTail() { return "\r\n--" TELEGRAM_PHOTO_BOUNDARY "--\r\n"; }
+
+bool isLocalIPv4(uint8_t a, uint8_t b) {
+    return a == 10 ||                          // 10.0.0.0/8
+           (a == 172 && b >= 16 && b <= 31) || // 172.16.0.0/12
+           (a == 192 && b == 168) ||           // 192.168.0.0/16
+           (a == 100 && b >= 64 && b <= 127);  // 100.64.0.0/10: Tailscale и подобные VPN
 }
 
 }  // namespace telegram_data

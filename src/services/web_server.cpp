@@ -13,6 +13,7 @@
 #include "core/state.h"
 #include "net_data.h"
 #include "services/audio.h"
+#include "services/cam_stream.h"
 
 namespace web_server {
 
@@ -194,6 +195,19 @@ static void handleRoot() {
         h += "</p>";
     }
 
+    // Камера: ссылка на порт 81 (там свои проверки: только своя сеть и пароль).
+    h += F("<h2>Камера</h2><p>");
+    if (s.camSwitchOn && s.wifiConnected) {
+        h += "<a href='http://";
+        h += s.ip;
+        h += ":";
+        h += cam_stream::PORT;
+        h += F("/'>Смотреть видео</a> (только из домашней сети или VPN, логин admin)");
+    } else {
+        h += F("Выключена тумблером");
+    }
+    h += "</p>";
+
     h += F("<h2>Устройство</h2><table>");
     row(h, "Wi-Fi", s.wifiConnected ? String(s.wifiRssi) + " дБм, " + s.ip : String("нет"));
     row(h, "Питание", s.usbPower ? "USB" : "аккумулятор");
@@ -221,6 +235,7 @@ static const char* fieldLabel(const char* name) {
     if (!strcmp(name, "vkey")) return "Ключ сервера голоса (как AEGIS_KEY на сервере)";
     if (!strcmp(name, "vol")) return "Громкость 0–21";
     if (!strcmp(name, "radio")) return "Свои станции: Имя|адрес;Имя|адрес (пусто — встроенные)";
+    if (!strcmp(name, "wake")) return "Слово-активатор «Hi ESP»: 0 — выключен, пусто — включён";
     return name;
 }
 

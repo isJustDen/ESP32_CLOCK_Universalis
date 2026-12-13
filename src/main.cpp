@@ -1,5 +1,5 @@
 // =============================================================================
-//  AegisDesk v2 — main.cpp (этап 6: звук — радио, микрофон, голос)
+//  AegisDesk v2 — main.cpp (этап 7: камера; до этого звук, голос, слово-активатор)
 // =============================================================================
 //  Что делает:
 //    1. Печатает отчёт о плате и проверяет PSRAM (этап 1).
@@ -49,6 +49,8 @@
 #include "drivers/display.h"
 #include "drivers/i2c_bus.h"
 #include "services/audio.h"
+#include "services/cam_stream.h"
+#include "services/camera.h"
 #include "services/net_task.h"
 #include "services/telegram_task.h"
 #include "services/voice.h"
@@ -63,7 +65,7 @@ void setup() {
     delay(1500);
 
     Serial.println();
-    Serial.println("AegisDesk v2: этап 6 (звук: радио, микрофон, голос)");
+    Serial.println("AegisDesk v2: этап 7 (камера, звук, голос)");
 
     board_info::printReport();
     board_info::testPsram();
@@ -87,6 +89,8 @@ void setup() {
     web_server::start();
     voice::start();     // до audio: audio отдаёт ему записи
     audio::start();
+    camera::start();    // сторож тумблера; сама камера включается по запросу
+    cam_stream::start();
 
     if (!display::begin()) {
         Serial.println("Дисплей не запустился, интерфейс не стартует");

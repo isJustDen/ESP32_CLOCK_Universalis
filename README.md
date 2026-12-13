@@ -6,7 +6,7 @@
 
 ## Сборка
 
-VS Code + PlatformIO. Открыть корень репозитория, нажать Build. Прошивка через USB-C с CH343, лог Serial через USB-C «OTG» (GPIO43 занят дисплеем). Инструкции к этапам: [проверка платы](docs/stage1_board_check.md), [дисплей, тач, LVGL](docs/stage2_display.md), [датчики, энкодер, русский текст](docs/stage3_sensors.md), [Wi‑Fi, погода, курсы, крипта](docs/stage4_network.md), [Telegram и веб-настройки](docs/stage5_telegram_web.md), [звук: радио и голос](docs/stage6_sound.md).
+VS Code + PlatformIO. Открыть корень репозитория, нажать Build. Прошивка через USB-C с CH343, лог Serial через USB-C «OTG» (GPIO43 занят дисплеем). Инструкции к этапам: [проверка платы](docs/stage1_board_check.md), [дисплей, тач, LVGL](docs/stage2_display.md), [датчики, энкодер, русский текст](docs/stage3_sensors.md), [Wi‑Fi, погода, курсы, крипта](docs/stage4_network.md), [Telegram и веб-настройки](docs/stage5_telegram_web.md), [звук: радио, голос, слово-активатор](docs/stage6_sound.md), [камера](docs/stage7_camera.md).
 
 ## Структура
 

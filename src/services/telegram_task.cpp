@@ -6,12 +6,14 @@
 #include <HTTPClient.h>
 #include <NetworkClientSecure.h>
 #include <WiFi.h>
+#include <esp_heap_caps.h>
 #include <time.h>
 
 #include "core/alerts.h"
 #include "core/settings.h"
 #include "core/state.h"
 #include "services/audio.h"
+#include "services/camera.h"
 #include "services/net_task.h"
 #include "services/report.h"
 #include "telegram_data.h"
@@ -54,6 +56,54 @@ static bool sendText(const String& token, int64_t chatId, const char* text) {
     }
     s_http.end();
     return code == HTTP_CODE_OK;
+}
+
+// /photo: снимок с камеры. Тело запроса собирается целиком в PSRAM
+// (кадр 30-80 КБ), камера освобождается до отправки.
+// Возвращает пустую строку, если фото ушло, иначе текст ответа.
+static const char* sendPhoto(const String& token, int64_t chatId) {
+    camera::Status st;
+    camera_fb_t* fb = camera::acquire(st);
+    if (fb == nullptr) {
+        return camera::statusText(st);
+    }
+    char head[512];
+    char caption[48];
+    struct tm t;
+    if (time(nullptr) > MIN_VALID_TIME && getLocalTime(&t, 0)) {
+        strftime(caption, sizeof(caption), "AegisDesk, %d.%m %H:%M", &t);
+    } else {
+        snprintf(caption, sizeof(caption), "AegisDesk");
+    }
+    const size_t headLen = telegram_data::buildPhotoHead(chatId, caption, head, sizeof(head));
+    const char* tail = telegram_data::photoTail();
+    const size_t tailLen = strlen(tail);
+    const size_t total = headLen + fb->len + tailLen;
+    uint8_t* body = static_cast<uint8_t*>(heap_caps_malloc(total, MALLOC_CAP_SPIRAM));
+    if (body == nullptr || headLen == 0) {
+        camera::release(fb);
+        heap_caps_free(body);
+        return "Не хватило памяти под снимок";
+    }
+    memcpy(body, head, headLen);
+    memcpy(body + headLen, fb->buf, fb->len);
+    memcpy(body + headLen + fb->len, tail, tailLen);
+    camera::release(fb);
+
+    const char* result = "Снимок не отправился, попробуй ещё раз";
+    if (s_http.begin(s_client, apiUrl(token, "sendPhoto"))) {
+        s_http.addHeader("Content-Type", "multipart/form-data; boundary=" TELEGRAM_PHOTO_BOUNDARY);
+        const int code = s_http.POST(body, total);
+        if (code == HTTP_CODE_OK) {
+            result = "";
+        } else {
+            Serial.printf("Telegram: sendPhoto HTTP %d %s\n", code,
+                          code > 0 ? s_http.getString().substring(0, 120).c_str() : "");
+        }
+        s_http.end();
+    }
+    heap_caps_free(body);
+    return result;
 }
 
 // Текст после команды: «/radio 2» -> «2». Пустая строка, если аргумента нет.
@@ -137,6 +187,12 @@ static void handleCommand(const String& token, int64_t chatId, const char* text)
             audio::setVolume(v);
             snprintf(reply, sizeof(reply), "Громкость %d", v);
         }
+    } else if (strcmp(cmd, "photo") == 0) {
+        const char* err = sendPhoto(token, chatId);
+        if (*err == '\0') {
+            return;  // фото и есть ответ
+        }
+        snprintf(reply, sizeof(reply), "%s", err);
     } else if (strcmp(cmd, "test") == 0) {
         alerts::post("🧪 Проверка тревог: если ты это читаешь, тревоги доходят");
         snprintf(reply, sizeof(reply), "Проверочная тревога поставлена в очередь");
@@ -152,6 +208,7 @@ static void handleCommand(const String& token, int64_t chatId, const char* text)
                  "/refresh — обновить данные из интернета\n"
                  "/radio — радио: список, /radio 2, /radio next, /radio off\n"
                  "/vol — громкость 0..21, например /vol 12\n"
+                 "/photo — снимок с камеры (если тумблер камеры включён)\n"
                  "/test — проверочная тревога\n\n"
                  "Тревоги (CO₂, пыль, радиация, питание) приходят сами.");
     }

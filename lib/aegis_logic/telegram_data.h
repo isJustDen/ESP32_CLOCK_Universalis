@@ -49,4 +49,21 @@ size_t buildSendMessage(int64_t chatId, const char* text, char* out, size_t outS
 // «привет» (не команда) -> пустая строка.
 void commandOf(const char* text, char* out, size_t outSize);
 
+// --- sendPhoto: снимок уходит как форма multipart/form-data -------------------
+// Тело запроса = photoHead + байты JPEG + photoTail. Граница одна и та же
+// в заголовке Content-Type ("multipart/form-data; boundary=" PHOTO_BOUNDARY).
+#define TELEGRAM_PHOTO_BOUNDARY "AegisDeskPhotoBoundary7MA4YWxk"
+
+// Начало тела: chat_id, подпись (может быть пустой) и заголовок файла.
+// Возвращает длину или 0, если не влезло.
+size_t buildPhotoHead(int64_t chatId, const char* caption, char* out, size_t outSize);
+
+// Конец тела после байтов JPEG.
+const char* photoTail();
+
+// --- Доступ к видео ------------------------------------------------------------
+// Адрес из домашней сети или VPN: 10/8, 172.16/12, 192.168/16, 100.64/10.
+// Нужны только первые два числа адреса.
+bool isLocalIPv4(uint8_t a, uint8_t b);
+
 }  // namespace telegram_data

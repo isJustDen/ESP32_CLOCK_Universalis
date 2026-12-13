@@ -13,10 +13,12 @@ namespace pages {
 
 void buildHome(lv_obj_t* tile);
 void buildAir(lv_obj_t* tile);
+void buildCharts(lv_obj_t* tile);
 void buildWeather(lv_obj_t* tile);
 void buildMarkets(lv_obj_t* tile);
 void buildRadio(lv_obj_t* tile);
 void buildAlarm(lv_obj_t* tile);
+void buildTimer(lv_obj_t* tile);
 void buildSettings(lv_obj_t* tile);
 
 // Окна из настроек (pages/settings_*.cpp).

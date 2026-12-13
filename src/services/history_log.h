@@ -16,6 +16,7 @@
 //
 //  С чем связан:
 //    core/state (показания), services/web_server (/history, /api/history),
+//    ui/pages/charts (график на экране),
 //    раздел флеш «spiffs» (LittleFS).
 //
 //  Как проверить:
@@ -25,6 +26,8 @@
 
 #include <stddef.h>
 #include <stdint.h>
+
+#include "history.h"
 
 class WebServer;
 
@@ -38,5 +41,10 @@ void sendJson(WebServer& server, uint32_t hours);
 
 // Сколько точек накоплено (для страницы).
 size_t size();
+
+// Для графика на экране: последние hours часов, поделённые на count равных
+// отрезков; out[i] — среднее за отрезок, NAN — данных нет. Последний
+// отрезок кончается «сейчас». Возвращает, сколько отрезков с данными.
+size_t series(history::Metric metric, uint32_t hours, float* out, size_t count);
 
 }  // namespace history_log

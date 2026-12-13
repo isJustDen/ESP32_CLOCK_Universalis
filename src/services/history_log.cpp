@@ -8,6 +8,7 @@
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
+#include <math.h>
 #include <time.h>
 
 #include "core/state.h"
@@ -119,6 +120,41 @@ void start() {
 }
 
 size_t size() { return s_ring != nullptr ? s_ring->size() : 0; }
+
+size_t series(history::Metric metric, uint32_t hours, float* out, size_t count) {
+    static constexpr size_t MAX_COUNT = 200;
+    if (count > MAX_COUNT) count = MAX_COUNT;
+    float sum[MAX_COUNT] = {};
+    uint16_t num[MAX_COUNT] = {};
+    for (size_t i = 0; i < count; ++i) out[i] = NAN;
+    if (s_ring == nullptr || count == 0 || hours == 0) return 0;
+
+    const uint32_t now = static_cast<uint32_t>(time(nullptr));
+    const uint32_t span = hours * 3600;
+    const uint32_t from = now - span;
+    // Кольцо — 2016 точек в PSRAM: пройти его целиком быстро (доли мс).
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    for (size_t i = 0; i < s_ring->size(); ++i) {
+        const history::Point& p = s_ring->at(i);
+        if (p.time < from || p.time > now) continue;
+        const int16_t v = p.value[metric];
+        if (v == history::NONE) continue;
+        const size_t idx = static_cast<size_t>(static_cast<uint64_t>(p.time - from) * count / span);
+        if (idx >= count) continue;
+        sum[idx] += history::decode(v, metric);
+        ++num[idx];
+    }
+    xSemaphoreGive(s_mutex);
+
+    size_t filled = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (num[i] > 0) {
+            out[i] = sum[i] / num[i];
+            ++filled;
+        }
+    }
+    return filled;
+}
 
 void sendJson(WebServer& server, uint32_t hours) {
     server.setContentLength(CONTENT_LENGTH_UNKNOWN);

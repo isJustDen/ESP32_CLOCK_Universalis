@@ -58,10 +58,12 @@ struct PageDef {
 static const PageDef PAGES[] = {
     {"Главная", "Home", pages::buildHome},
     {"Воздух", "Air", pages::buildAir},
+    {"Графики", "Charts", pages::buildCharts},
     {"Погода", "Weather", pages::buildWeather},
     {"Рынки", "Markets", pages::buildMarkets},
     {"Радио", "Radio", pages::buildRadio},
     {"Будильник", "Alarm", pages::buildAlarm},
+    {"Таймер", "Timer", pages::buildTimer},
     {"Настройки", "Settings", pages::buildSettings},
 };
 static constexpr int PAGE_COUNT = sizeof(PAGES) / sizeof(PAGES[0]);

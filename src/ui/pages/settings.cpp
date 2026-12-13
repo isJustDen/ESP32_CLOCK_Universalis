@@ -107,6 +107,60 @@ static void openScreen() {
     lv_obj_set_width(save, 440);
 }
 
+// --- Камера и микрофон --------------------------------------------------------------
+// Без PCF8574 тумблеров нет — включаем здесь (настройки cam и mic).
+// С тумблерами переключатели только показывают их положение.
+static lv_obj_t* s_camSw = nullptr;
+static lv_obj_t* s_micSw = nullptr;
+
+static void privacyCb(lv_event_t* e) {
+    lv_obj_t* sw = static_cast<lv_obj_t*>(lv_event_get_target(e));
+    const bool on = lv_obj_has_state(sw, LV_STATE_CHECKED);
+    if (sw == s_camSw) settings::set("cam", on ? "1" : "");
+    else settings::set("mic", on ? "" : "0");
+}
+
+static void refreshPrivacy() {
+    const state::Snapshot s = state::get();
+    // Не дёргать переключатель, пока палец на нём.
+    if (!lv_obj_has_state(s_camSw, LV_STATE_PRESSED)) {
+        lv_obj_set_state(s_camSw, LV_STATE_CHECKED, s.camSwitchOn);
+    }
+    if (!lv_obj_has_state(s_micSw, LV_STATE_PRESSED)) {
+        lv_obj_set_state(s_micSw, LV_STATE_CHECKED, s.micSwitchOn);
+    }
+}
+
+static lv_obj_t* switchRow(lv_obj_t* parent, const char* title, const char* hint) {
+    lv_obj_t* card = theme::cardBox(parent, 456, 76);
+    lv_obj_t* l = theme::label(card, fonts::normal(), theme::text(), title);
+    lv_obj_align(l, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_t* h = theme::label(card, fonts::small(), theme::muted(), hint);
+    lv_obj_align(h, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    lv_obj_t* sw = lv_switch_create(card);
+    lv_obj_set_size(sw, 64, 34);
+    lv_obj_set_style_bg_color(sw, theme::accent(),
+                              static_cast<lv_style_selector_t>(LV_PART_INDICATOR) | LV_STATE_CHECKED);
+    lv_obj_align(sw, LV_ALIGN_RIGHT_MID, 0, 0);
+    lv_obj_add_event_cb(sw, privacyCb, LV_EVENT_VALUE_CHANGED, nullptr);
+    return sw;
+}
+
+static void openPrivacy() {
+    lv_obj_t* c = app::openPanel(t("Камера и микрофон", "Camera and microphone"));
+    if (c == nullptr) return;
+    s_camSw = switchRow(c, t("Камера", "Camera"), t("видео на порту 81, фото в боте", "video on port 81, bot photos"));
+    s_micSw = switchRow(c, t("Микрофон", "Microphone"), t("слово-активатор и вопросы голосом", "wake word and voice questions"));
+    if (state::get().hasExpander) {
+        // Есть тумблеры — они главные, экран только показывает.
+        lv_obj_add_state(s_camSw, LV_STATE_DISABLED);
+        lv_obj_add_state(s_micSw, LV_STATE_DISABLED);
+        theme::label(c, fonts::small(), theme::muted(),
+                     t("Управляется тумблерами на корпусе.", "Controlled by the switches on the case."));
+    }
+    app::onRefresh(c, refreshPrivacy);
+}
+
 // --- Об устройстве ------------------------------------------------------------------
 static lv_obj_t* s_about = nullptr;
 
@@ -119,18 +173,18 @@ static void refreshAbout() {
           "Питание:  %s\n"
           "Работает:  %lu ч %lu мин\n"
           "Память:  SRAM %lu КБ, PSRAM %lu КБ свободно\n"
-          "Энкодер %ld, камера %s, микрофон %s",
+          "Тумблеры и энкодер %s, камера %s, микрофон %s",
           "Web page:  http://%s  (aegisdesk.local)\n"
           "Wi‑Fi:  %s, %d dBm\n"
           "Power:  %s\n"
           "Uptime:  %lu h %lu min\n"
           "Memory:  SRAM %lu KB, PSRAM %lu KB free\n"
-          "Encoder %ld, camera %s, microphone %s"),
+          "Switches and encoder %s, camera %s, microphone %s"),
         s.ip[0] ? s.ip : "—", s.wifiConnected ? WiFi.SSID().c_str() : t("нет", "none"), s.wifiRssi,
         s.usbPower ? "USB" : t("аккумулятор", "battery"),
         (unsigned long)(millis() / 3600000UL), (unsigned long)(millis() / 60000UL % 60),
         (unsigned long)(ESP.getFreeHeap() / 1024), (unsigned long)(ESP.getFreePsram() / 1024),
-        (long)s.encoderCount, s.camSwitchOn ? t("вкл", "on") : t("выкл", "off"),
+        s.hasExpander ? t("есть", "present") : t("нет (всё с экрана)", "none (touch only)"), s.camSwitchOn ? t("вкл", "on") : t("выкл", "off"),
         s.micSwitchOn ? t("вкл", "on") : t("выкл", "off"));
 }
 
@@ -168,6 +222,7 @@ static const SettingsTile TILES[] = {
     {LV_SYMBOL_WIFI, "Wi‑Fi", "Wi‑Fi", openWifi},
     {LV_SYMBOL_BELL, "Время и дата", "Time and date", openTime},
     {LV_SYMBOL_IMAGE, "Экран и лента", "Display, LED strip", openScreen},
+    {LV_SYMBOL_EYE_OPEN, "Камера и микрофон", "Camera, microphone", openPrivacy},
     {LV_SYMBOL_SETTINGS, "Об устройстве", "About", openAbout},
 };
 

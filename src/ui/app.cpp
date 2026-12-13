@@ -9,6 +9,7 @@
 #include "core/settings.h"
 #include "core/state.h"
 #include "drivers/display.h"
+#include "services/alarm_radio.h"
 #include "ui/fonts.h"
 #include "ui/pages/pages.h"
 #include "ui/theme.h"
@@ -115,6 +116,40 @@ static void updateBar() {
 
 static void buildAll();
 
+// --- Будильник звонит: весь экран — одна большая кнопка «выключить» ---------
+// Энкодера может не быть, поэтому выключаем касанием в любом месте.
+static lv_obj_t* s_alarmOverlay = nullptr;
+
+static void alarmTouchCb(lv_event_t*) { alarm_radio::stop(); }
+
+static void updateAlarmOverlay() {
+    const bool ringing = alarm_radio::ringing();
+    if (ringing && s_alarmOverlay == nullptr) {
+        lv_obj_t* o = lv_obj_create(lv_layer_top());
+        lv_obj_remove_style_all(o);
+        lv_obj_set_size(o, W, 320);
+        lv_obj_set_style_bg_color(o, theme::bg(), 0);
+        lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+        lv_obj_set_clickable(o, true);
+        lv_obj_add_event_cb(o, alarmTouchCb, LV_EVENT_CLICKED, nullptr);
+        lv_obj_t* icon = theme::label(o, &lv_font_montserrat_48, theme::warn(), LV_SYMBOL_BELL);
+        lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, 40);
+        lv_obj_t* tl = theme::label(o, fonts::huge(), theme::text(), "");
+        lv_obj_align(tl, LV_ALIGN_CENTER, 0, 0);
+        const time_t now = time(nullptr);
+        struct tm t;
+        localtime_r(&now, &t);
+        lv_label_set_text_fmt(tl, "%02d:%02d", t.tm_hour, t.tm_min);
+        lv_obj_t* hint = theme::label(o, fonts::normal(), theme::accent(),
+                                      i18n::t("Коснись экрана, чтобы выключить", "Touch the screen to stop"));
+        lv_obj_align(hint, LV_ALIGN_BOTTOM_MID, 0, -40);
+        s_alarmOverlay = o;
+    } else if (!ringing && s_alarmOverlay != nullptr) {
+        lv_obj_delete(s_alarmOverlay);  // из таймера, не из события кнопки — можно сразу
+        s_alarmOverlay = nullptr;
+    }
+}
+
 static void tick(lv_timer_t*) {
     if (s_rebuild) {
         s_rebuild = false;
@@ -140,6 +175,7 @@ static void tick(lv_timer_t*) {
         return;
     }
     updateBar();
+    updateAlarmOverlay();
     for (Entry& en : s_entries) {
         if (en.fn != nullptr) en.fn();
     }
@@ -148,6 +184,7 @@ static void tick(lv_timer_t*) {
 static void buildAll() {
     for (Entry& en : s_entries) en = Entry{nullptr, nullptr};
     s_panelCount = 0;
+    s_alarmOverlay = nullptr;  // слой сверху очищается ниже
     lv_obj_t* scr = lv_screen_active();
     lv_obj_clean(lv_layer_top());
     lv_obj_clean(scr);

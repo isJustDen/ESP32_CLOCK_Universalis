@@ -2,7 +2,8 @@
 //  Главная: большие часы, дата, воздух и погода карточками
 // =============================================================================
 //  Слева — время и дата, справа — две карточки: воздух (цвет уровня, CO₂)
-//  и погода. Внизу строка событий: радио, голосовой вопрос, режим первой
+//  и погода. Под датой две кнопки: «Спросить» (голосовой вопрос) и радио
+//  вкл/выкл — всё касанием, энкодер не нужен. Внизу строка событий: радио, голосовой вопрос, режим первой
 //  настройки Wi‑Fi (имя сети и пароль платы).
 // =============================================================================
 
@@ -12,6 +13,7 @@
 
 #include "core/i18n.h"
 #include "core/state.h"
+#include "services/audio.h"
 #include "ui/app.h"
 #include "ui/fonts.h"
 #include "ui/pages/pages.h"
@@ -33,6 +35,7 @@ static struct {
     lv_obj_t* weatherTemp;
     lv_obj_t* weatherDesc;
     lv_obj_t* status;
+    lv_obj_t* radioBtn;
 } H;
 
 static void refreshHome() {
@@ -91,6 +94,17 @@ static void refreshHome() {
         lv_label_set_text(H.status, i18n::en() ? air_quality::adviceEn(s.airResult) : s.airResult.advice);
     }
     lv_obj_set_style_text_color(H.status, s.radAlarm ? theme::bad() : theme::muted(), 0);
+    lv_label_set_text(lv_obj_get_child(H.radioBtn, 0),
+                      s.radioIndex >= 0 ? LV_SYMBOL_STOP "  " LV_SYMBOL_AUDIO : LV_SYMBOL_PLAY "  " LV_SYMBOL_AUDIO);
+}
+
+// Голосовой вопрос: как долгое нажатие энкодера или «Hey Jarvis».
+static void askCb(lv_event_t*) { audio::listen(); }
+
+// Радио: играет — выключить, молчит — последняя станция.
+static void radioCb(lv_event_t*) {
+    if (state::get().radioIndex >= 0) audio::radioStop();
+    else audio::radioPlay(-1);
 }
 
 void buildHome(lv_obj_t* tile) {
@@ -128,6 +142,11 @@ void buildHome(lv_obj_t* tile) {
     lv_obj_set_width(H.weatherDesc, 150);
     lv_label_set_long_mode(H.weatherDesc, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_align(H.weatherDesc, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+
+    lv_obj_t* ask = theme::button(tile, i18n::t(LV_SYMBOL_VOLUME_MAX "  Спросить", LV_SYMBOL_VOLUME_MAX "  Ask"), askCb);
+    lv_obj_align(ask, LV_ALIGN_TOP_LEFT, 16, 168);
+    H.radioBtn = theme::button(tile, LV_SYMBOL_PLAY "  " LV_SYMBOL_AUDIO, radioCb, nullptr, false);
+    lv_obj_align_to(H.radioBtn, ask, LV_ALIGN_OUT_RIGHT_MID, 10, 0);
 
     H.status = theme::label(tile, fonts::small(), theme::muted(), "");
     lv_obj_set_width(H.status, 456);

@@ -4,6 +4,7 @@
 
 #include <Arduino.h>
 
+#include "core/settings.h"
 #include "core/state.h"
 #include "drivers/pcf8574.h"
 #include "encoder.h"
@@ -21,6 +22,30 @@ static bool closed(uint8_t pins, uint8_t bit) {
     return (pins & (1u << bit)) == 0;
 }
 
+// Нет PCF8574 (тумблеры не куплены или не подключены): камера и микрофон
+// берутся из настроек cam и mic — их меняют переключатели на экране
+// (Настройки → Камера и микрофон), в вебе или set cam 1.
+// Тумблеры, когда они есть, главнее: это «железная» приватность.
+static void applySoftSwitches() {
+    // Читаем настройки, только если они менялись (копия Config — ~30 строк).
+    static uint32_t seenVersion = 0;
+    static bool first = true;
+    const uint32_t v = settings::version();
+    if (!first && v == seenVersion) return;
+    first = false;
+    seenVersion = v;
+    const settings::Config cfg = settings::get();
+    const bool cam = cfg.cam == "1";
+    const bool mic = cfg.mic != "0";
+    const state::Snapshot s = state::get();
+    if (s.camSwitchOn == cam && s.micSwitchOn == mic) return;
+    state::modify([&](state::Snapshot& st) {
+        st.camSwitchOn = cam;
+        st.micSwitchOn = mic;
+    });
+    Serial.printf("Экран: камера %s, микрофон %s\n", cam ? "вкл" : "выкл", mic ? "вкл" : "выкл");
+}
+
 static void taskBody(void*) {
     encoder::Decoder decoder;
     encoder::Button button;
@@ -30,6 +55,7 @@ static void taskBody(void*) {
 
     bool present = pcf8574::begin();
     uint32_t lastTryMs = millis();
+    uint32_t lastSoftMs = 0;
     state::modify([&](state::Snapshot& s) { s.hasExpander = present; });
 
     TickType_t wake = xTaskGetTickCount();
@@ -38,6 +64,10 @@ static void taskBody(void*) {
         const uint32_t now = millis();
 
         if (!present) {
+            if (now - lastSoftMs >= 300) {
+                lastSoftMs = now;
+                applySoftSwitches();
+            }
             if (now - lastTryMs >= RETRY_MS) {
                 lastTryMs = now;
                 present = pcf8574::begin();

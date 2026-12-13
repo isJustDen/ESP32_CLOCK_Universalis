@@ -297,7 +297,8 @@ static void handleRoot() {
         h += t("Смотреть видео</a> (только из домашней сети или VPN, логин admin)",
                "Watch video</a> (home network or VPN only, login admin)");
     } else {
-        h += t("Выключена тумблером", "Switched off");
+        h += t("Выключена (тумблер или Настройки → Камера и микрофон)",
+               "Off (switch or Settings → Camera and microphone)");
     }
     cardEnd(h);
 
@@ -364,6 +365,8 @@ static const FieldLabel FIELD_LABELS[] = {
     {"alarmst", "Станция будильника: номер в списке радио (пусто = 1)",
      "Alarm station: number in the radio list (empty = 1)"},
     {"lang", "Язык: ru или en (пусто = ru)", "Language: ru or en (empty = ru)"},
+    {"cam", "Камера без тумблера: 1 — разрешена, пусто — выключена", "Camera without switch: 1 = allowed, empty = off"},
+    {"mic", "Микрофон без тумблера: 0 — выключен, пусто — разрешён", "Microphone without switch: 0 = off, empty = allowed"},
 };
 
 static const char* fieldLabel(const char* name) {

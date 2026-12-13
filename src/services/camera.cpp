@@ -141,7 +141,7 @@ void release(camera_fb_t* fb) {
 const char* statusText(Status s) {
     switch (s) {
         case Status::Ok: return "Камера работает";
-        case Status::SwitchOff: return "Камера выключена тумблером";
+        case Status::SwitchOff: return "Камера выключена: тумблер или Настройки → Камера и микрофон";
         case Status::NotFound: return "Камера не найдена: проверь шлейф";
         case Status::Error: return "Камера не дала кадр, попробуй ещё раз";
     }

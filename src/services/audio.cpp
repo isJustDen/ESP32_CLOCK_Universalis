@@ -287,9 +287,9 @@ static uint8_t* recordPhrase(size_t& wavSize) {
 static void startListening() {
     const state::Snapshot s = state::get();
     if (!s.micSwitchOn) {
-        Serial.println("Голос: микрофон выключен тумблером");
+        Serial.println("Голос: микрофон выключен (тумблер или настройка mic)");
         state::modify([](state::Snapshot& st) {
-            snprintf(st.voiceReply, sizeof(st.voiceReply), "Микрофон выключен тумблером");
+            snprintf(st.voiceReply, sizeof(st.voiceReply), "Микрофон выключен");
         });
         return;
     }

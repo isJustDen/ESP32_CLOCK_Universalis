@@ -43,6 +43,9 @@ static const Field FIELDS[] = {
     {"radio", &Config::radio, false},
     {"wake", &Config::wake, false},
     {"wakecut", &Config::wakeCut, false},
+    {"night", &Config::night, false},
+    {"nightbri", &Config::nightBri, false},
+    {"bri", &Config::bri, false},
 };
 
 static Config s_config;

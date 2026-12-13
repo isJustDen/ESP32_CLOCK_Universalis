@@ -8,6 +8,7 @@
 #include <freertos/semphr.h>
 
 #include "core/state.h"
+#include "drivers/i2c_bus.h"
 #include "pins.h"
 
 namespace camera {
@@ -32,7 +33,11 @@ static bool cameraAnswers() {
 
 // Запуск камеры. Вызывается под мьютексом.
 static Status powerUp() {
+    // Замок шины на запуск: драйвер камеры пишет десятки регистров мимо Wire,
+    // датчики и энкодер подождут (~0,3 с). Прогрев кадров — уже без замка.
+    i2c_bus::lock();
     if (!cameraAnswers()) {
+        i2c_bus::unlock();
         Serial.println("Камера: не отвечает по I2C (0x30/0x3C). Вставлена ли она?");
         return Status::NotFound;
     }
@@ -70,8 +75,10 @@ static Status powerUp() {
     if (err != ESP_OK) {
         Serial.printf("Камера: не запустилась (ошибка 0x%x)\n", err);
         esp_camera_deinit();
+        i2c_bus::unlock();
         return err == ESP_ERR_CAMERA_NOT_DETECTED ? Status::NotFound : Status::Error;
     }
+    i2c_bus::unlock();
     // Пропускаем первые кадры: экспозиция и баланс белого ещё не подстроились.
     for (int i = 0; i < WARMUP_FRAMES; ++i) {
         camera_fb_t* fb = esp_camera_fb_get();
@@ -91,7 +98,10 @@ static void powerDown(const char* why) {
     if (!s_running) {
         return;
     }
-    esp_camera_deinit();
+    {
+        i2c_bus::Guard bus;
+        esp_camera_deinit();
+    }
     s_running = false;
     Serial.printf("Камера: выключена (%s)\n", why);
 }

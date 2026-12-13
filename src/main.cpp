@@ -1,5 +1,5 @@
 // =============================================================================
-//  AegisDesk v2 — main.cpp (этап 7: камера; до этого звук, голос, слово-активатор)
+//  AegisDesk v2 — main.cpp (этап 8: история, графики, ночной режим, обновление по Wi-Fi)
 // =============================================================================
 //  Что делает:
 //    1. Печатает отчёт о плате и проверяет PSRAM (этап 1).
@@ -50,7 +50,10 @@
 #include "drivers/i2c_bus.h"
 #include "services/audio.h"
 #include "services/cam_stream.h"
+#include "core/crash_report.h"
 #include "services/camera.h"
+#include "services/history_log.h"
+#include "services/night_mode.h"
 #include "services/net_task.h"
 #include "services/telegram_task.h"
 #include "services/voice.h"
@@ -65,7 +68,7 @@ void setup() {
     delay(1500);
 
     Serial.println();
-    Serial.println("AegisDesk v2: этап 7 (камера, звук, голос)");
+    Serial.println("AegisDesk v2: этап 8 (история, ночной режим, обновление по Wi-Fi)");
 
     board_info::printReport();
     board_info::testPsram();
@@ -73,6 +76,7 @@ void setup() {
     state::begin();
     settings::begin();  // Wi-Fi, ключи, часовой пояс из NVS
     alerts::begin();    // очередь тревог для Telegram
+    crash_report::check();  // упали в прошлый раз — сообщить в Telegram
 
     const bool i2cOk = i2c_bus::begin();
     if (i2cOk) {
@@ -91,6 +95,7 @@ void setup() {
     audio::start();
     camera::start();    // сторож тумблера; сама камера включается по запросу
     cam_stream::start();
+    history_log::start();  // история за неделю для графиков
 
     if (!display::begin()) {
         Serial.println("Дисплей не запустился, интерфейс не стартует");
@@ -100,6 +105,7 @@ void setup() {
     display::setupTouch(display::isTouched());
 
     lvgl_port::start(test_screen::build);
+    night_mode::start();   // после дисплея: меняет яркость подсветки
 }
 
 void loop() {

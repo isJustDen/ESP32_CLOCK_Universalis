@@ -15,6 +15,7 @@
 #include "net_data.h"
 #include "services/audio.h"
 #include "services/cam_stream.h"
+#include "services/history_log.h"
 #include "services/wake_word.h"
 
 namespace web_server {
@@ -62,6 +63,7 @@ static String pageStart(const char* title, bool autoRefresh = false) {
            "label{display:block;margin-top:12px;color:#aaa}"
            "input{width:100%;box-sizing:border-box;padding:8px;font-size:1em;background:#222;color:#eee;border:1px solid #444;border-radius:6px}"
            "button{margin-top:16px;padding:10px 20px;font-size:1em;border:0;border-radius:6px;background:#2a7;color:#fff}"
+           ".inline button{margin:4px 4px 0 0;padding:6px 12px}"
            ".good{color:#4c4}.mod{color:#ec4}.bad{color:#e44}.muted{color:#888;font-size:.9em}"
            "</style></head><body>");
     return h;
@@ -107,6 +109,35 @@ static bool authorized() {
         return false;
     }
     return true;
+}
+
+// Защита форм от чужих сайтов (CSRF). Браузер запоминает пароль admin и сам
+// подставляет его. Без этой проверки вредная страница, открытая в том же
+// браузере, могла бы отправить форму на http://aegisdesk.local/settings.
+// Любой POST от браузера несёт заголовок Origin (старые — Referer): он должен
+// указывать на сами часы. Нет обоих заголовков — это не браузер (curl, скрипт),
+// такому запросу всё равно нужен пароль.
+static bool sameOrigin() {
+    const String host = s_server.hostHeader();
+    const String origin = s_server.header("Origin");
+    if (origin.length() > 0) {
+        return origin == "http://" + host;
+    }
+    const String referer = s_server.header("Referer");
+    if (referer.length() > 0) {
+        return referer.startsWith("http://" + host + "/");
+    }
+    return true;
+}
+
+// Для POST: пароль и «свой» сайт. false — ответ уже отправлен.
+static bool authorizedPost() {
+    if (!sameOrigin()) {
+        Serial.println("Веб: отклонён запрос с чужого сайта");
+        s_server.send(403, "text/plain; charset=utf-8", "Запрос с чужого сайта отклонён");
+        return false;
+    }
+    return authorized();
 }
 
 // --- Страницы -------------------------------------------------------------------------
@@ -161,9 +192,9 @@ static void handleRoot() {
         h += F("</table>");
     }
 
-    // Радио: управление ссылками. Без пароля: худшее, что может сделать
-    // сосед по Wi-Fi, — включить музыку.
-    h += F("<h2>Радио</h2><p>");
+    // Радио: кнопки-формы POST /radio, нужен пароль страницы
+    // (иначе чужое устройство или сайт мог бы включить музыку ночью).
+    h += F("<h2>Радио</h2><form method='post' action='/radio' class='inline'>");
     if (s.radioIndex >= 0) {
         h += "Играет: <b>";
         h += esc(s.radioName);
@@ -177,25 +208,18 @@ static void handleRoot() {
     for (int i = 0; i < audio::stationCount(); ++i) {
         char name[32];
         audio::stationName(i, name, sizeof(name));
-        h += "<a href='/radio?n=";
+        h += "<button name='n' value='";
         h += i + 1;
         h += "'>";
         h += esc(name);
-        h += "</a> &nbsp; ";
+        h += "</button> ";
     }
-    h += F("<br><a href='/radio?off=1'>Выключить</a> &nbsp; Громкость ");
+    h += F("<br><button name='off' value='1'>Выключить</button> Громкость ");
     h += s.volume;
-    h += F(": <a href='/radio?vol=-2'>тише</a> / <a href='/radio?vol=2'>громче</a></p>");
-    if (s.voiceReply[0]) {
-        h += F("<p class='muted'>Голос: ");
-        if (s.voiceHeard[0]) {
-            h += "«";
-            h += esc(s.voiceHeard);
-            h += "» → ";
-        }
-        h += esc(s.voiceReply);
-        h += "</p>";
-    }
+    h += F(": <button name='vol' value='-2'>тише</button> <button name='vol' value='2'>громче</button>"
+           "</form>");
+    // Последнюю голосовую фразу здесь не показываем: страница открыта без пароля,
+    // а это то, что сказали в комнате.
 
     // Камера: ссылка на порт 81 (там свои проверки: только своя сеть и пароль).
     h += F("<h2>Камера</h2><p>");
@@ -217,6 +241,7 @@ static void handleRoot() {
     row(h, "Память SRAM / PSRAM, КБ",
         String(ESP.getFreeHeap() / 1024) + " / " + String(ESP.getFreePsram() / 1024));
     h += F("</table><p><a href='/settings'>Настройки →</a> &nbsp; <a href='/wake'>Слово-активатор</a> &nbsp; "
+           "<a href='/history'>Графики</a> &nbsp; "
            "<a href='/update'>Обновить прошивку</a> &nbsp; "
            "<a href='/api/state'>JSON</a></p></body></html>");
     s_server.send(200, "text/html; charset=utf-8", h);
@@ -240,6 +265,9 @@ static const char* fieldLabel(const char* name) {
     if (!strcmp(name, "radio")) return "Свои станции: Имя|адрес;Имя|адрес (пусто — встроенные)";
     if (!strcmp(name, "wake")) return "Слово-активатор: 0 — выключен, пусто — включён (модель — на странице /wake)";
     if (!strcmp(name, "wakecut")) return "Порог своего слова 0.5–0.99: срабатывает от чужих слов — выше, не слышит — ниже (пусто = 0.90)";
+    if (!strcmp(name, "night")) return "Ночной режим: часы ночи, например 23-7 (пусто — выключен)";
+    if (!strcmp(name, "nightbri")) return "Яркость экрана ночью 1–255 (пусто = 8)";
+    if (!strcmp(name, "bri")) return "Яркость экрана днём 1–255 (пусто = 200)";
     return name;
 }
 
@@ -273,7 +301,7 @@ static void handleSettingsGet() {
 }
 
 static void handleSettingsPost() {
-    if (!authorized()) return;
+    if (!authorizedPost()) return;
     int changed = 0;
     for (int i = 0; i < settings::fieldCount(); ++i) {
         const char* name = settings::fieldName(i);
@@ -299,6 +327,7 @@ static void handleSettingsPost() {
 
 // Пароль верный — без отправки ответа (во время загрузки файла ответ ещё рано слать).
 static bool credentialsOk() {
+    if (!sameOrigin()) return false;
     const state::Snapshot s = state::get();
     if (s.apActive && s_server.client().localIP() == WiFi.softAPIP()) return true;
     const String pass = settings::get().webPass;
@@ -351,7 +380,7 @@ static void handleWakeUpload() {
 }
 
 static void handleWakePost() {
-    if (!authorized()) return;
+    if (!authorizedPost()) return;
     String h = pageStart("Слово-активатор");
     if (s_server.hasArg("remove")) {
         wake_word::removeCustom();
@@ -416,7 +445,7 @@ static void handleUpdateUpload() {
 }
 
 static void handleUpdatePost() {
-    if (!authorized()) return;
+    if (!authorizedPost()) return;
     String h = pageStart("Обновление прошивки");
     if (s_otaOk) {
         h += F("<h1>Готово</h1><p>Перезагружаюсь. Через 20–30 с обнови главную страницу.</p>"
@@ -430,6 +459,54 @@ static void handleUpdatePost() {
     h += esc(Update.errorString());
     h += F("</p><p><a href='/update'>← Назад</a></p></body></html>");
     s_server.send(200, "text/html; charset=utf-8", h);
+}
+
+// --- История и графики ------------------------------------------------------------
+// Графики рисует браузер (SVG, без внешних библиотек и интернета) по данным
+// /api/history. Часы только отдают числа.
+
+static void handleHistoryPage() {
+    String h = pageStart("История");
+    h += F("<h1>История показаний</h1>"
+           "<p><a href='#' onclick='load(24);return false'>Сутки</a> &nbsp; "
+           "<a href='#' onclick='load(72);return false'>3 дня</a> &nbsp; "
+           "<a href='#' onclick='load(168);return false'>Неделя</a></p>"
+           "<div id='c'>Загружаю...</div><p><a href='/'>← Назад</a></p>"
+           "<script>"
+           "const M=[['co2','CO₂, ppm','#6cf',[800,1200]],['pm25','PM2.5, мкг/м³','#fc6',[15,35]],"
+           "['temp','Температура, °C','#f88',[]],['rh','Влажность, %','#8cf',[]],"
+           "['voc','VOC, индекс','#c9f',[150,250]],['rad','Радиация, мкР/ч','#9f9',[]]];"
+           "function fmt(t){const d=new Date(t*1000);return d.toLocaleString('ru-RU',"
+           "{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}"
+           "function chart(d,k,name,col,lines){const v=d[k];if(!v||v.every(x=>x===null))return '';"
+           "const W=600,H=160,P=34;let lo=Infinity,hi=-Infinity;"
+           "v.forEach(x=>{if(x!==null){lo=Math.min(lo,x);hi=Math.max(hi,x)}});"
+           "if(hi-lo<1){hi+=1;lo-=1}const X=i=>P+(W-P-4)*i/Math.max(1,v.length-1),"
+           "Y=y=>H-16-(H-24)*(y-lo)/(hi-lo);let path='',pen=false;"
+           "v.forEach((x,i)=>{if(x===null){pen=false;return}"
+           "path+=(pen?'L':'M')+X(i).toFixed(1)+' '+Y(x).toFixed(1);pen=true});"
+           "let g='';lines.forEach(l=>{if(l>lo&&l<hi)g+=`<line x1='${P}' x2='${W}' y1='${Y(l)}' y2='${Y(l)}' "
+           "stroke='#555' stroke-dasharray='4'/>`});"
+           "const last=[...v].reverse().find(x=>x!==null);"
+           "return `<h2>${name}: ${last}</h2><svg viewBox='0 0 ${W} ${H}' style='width:100%'>"
+           "<text x='0' y='12' fill='#aaa' font-size='11'>${hi}</text>"
+           "<text x='0' y='${H-16}' fill='#aaa' font-size='11'>${lo}</text>"
+           "<text x='${P}' y='${H-2}' fill='#aaa' font-size='11'>${fmt(d.t0)}</text>"
+           "<text x='${W}' y='${H-2}' fill='#aaa' font-size='11' text-anchor='end'>"
+           "${fmt(d.t0+(v.length-1)*d.step)}</text>${g}"
+           "<path d='${path}' fill='none' stroke='${col}' stroke-width='1.5'/></svg>`}"
+           "function load(h){fetch('/api/history?h='+h).then(r=>r.json()).then(d=>{"
+           "document.getElementById('c').innerHTML=d.n?M.map(m=>chart(d,...m)).join(''):"
+           "'<p>Истории пока нет: точка пишется раз в 5 минут, нужно точное время.</p>'})"
+           ".catch(()=>document.getElementById('c').textContent='Не загрузилось')}"
+           "load(24);</script></body></html>");
+    s_server.send(200, "text/html; charset=utf-8", h);
+}
+
+static void handleHistoryApi() {
+    uint32_t hours = s_server.hasArg("h") ? s_server.arg("h").toInt() : 24;
+    if (hours < 1 || hours > 168) hours = 24;
+    history_log::sendJson(s_server, hours);
 }
 
 // JSON без секретов: показания и состояние.
@@ -468,8 +545,7 @@ static void handleApiState() {
     snd["volume"] = s.volume;
     snd["station"] = s.radioIndex >= 0 ? s.radioName : "";
     snd["title"] = s.streamTitle;
-    snd["heard"] = s.voiceHeard;
-    snd["reply"] = s.voiceReply;
+    // Фразы голосового вопроса не отдаём: /api/state открыт без пароля.
 
     String out;
     serializeJson(doc, out);
@@ -477,6 +553,7 @@ static void handleApiState() {
 }
 
 static void handleRadio() {
+    if (!authorizedPost()) return;
     if (s_server.hasArg("n")) {
         audio::radioPlay(s_server.arg("n").toInt() - 1);
     } else if (s_server.hasArg("off")) {
@@ -505,12 +582,17 @@ static void taskBody(void*) {
     s_server.on("/settings", HTTP_GET, handleSettingsGet);
     s_server.on("/settings", HTTP_POST, handleSettingsPost);
     s_server.on("/api/state", HTTP_GET, handleApiState);
-    s_server.on("/radio", HTTP_GET, handleRadio);
+    s_server.on("/radio", HTTP_POST, handleRadio);
     s_server.on("/wake", HTTP_GET, handleWakeGet);
+    s_server.on("/history", HTTP_GET, handleHistoryPage);
+    s_server.on("/api/history", HTTP_GET, handleHistoryApi);
     s_server.on("/update", HTTP_GET, handleUpdateGet);
     s_server.on("/update", HTTP_POST, handleUpdatePost, handleUpdateUpload);
     s_server.on("/wake", HTTP_POST, handleWakePost, handleWakeUpload);
     s_server.onNotFound(handleNotFound);
+    // Заголовки для проверки «запрос со своей страницы» (sameOrigin).
+    static const char* headerKeys[] = {"Origin", "Referer"};
+    s_server.collectHeaders(headerKeys, 2);
 
     bool started = false;
     bool mdnsStarted = false;

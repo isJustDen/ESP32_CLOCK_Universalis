@@ -95,6 +95,11 @@ public:
     // Сколько данных набрано, мс (не больше windowMs).
     uint32_t collectedMs() const { return collectedMs_; }
 
+    // Сохранение между перезагрузками: среднее как есть (может быть NAN).
+    float mean() const { return mean_; }
+    // Вернуть сохранённое. Мусор (NAN, <= 0, 0 мс) не принимается: false.
+    bool restore(float mean, uint32_t collectedMs);
+
 private:
     uint32_t windowMs_;
     uint32_t warmupMs_;

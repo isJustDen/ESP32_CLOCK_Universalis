@@ -96,7 +96,7 @@ curl http://localhost:8765/
 
 | Имя | По умолчанию | Что |
 |---|---|---|
-| `AEGIS_KEY` | пусто (без проверки) | ключ, который часы шлют в `X-Key` |
+| `AEGIS_KEY` | нет, обязателен (от 8 символов) | ключ, который часы шлют в `X-Key`; без него сервер не запускается |
 | `AEGIS_PORT` | 8765 | порт |
 | `AEGIS_WHISPER_MODEL` | small | `base` быстрее, `medium` точнее |
 | `AEGIS_PIPER_VOICE` | voices/ru_RU-irina-medium.onnx | голос (есть ещё denis, dmitri, ruslan) |

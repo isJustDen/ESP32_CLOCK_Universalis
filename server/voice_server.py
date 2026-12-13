@@ -17,8 +17,10 @@ voice_server — сервер голоса для часов AegisDesk.
     - Распознавание и синтез — локально: голос из комнаты не уходит
       в интернет. В интернет (Claude) уходит только текст свободного
       вопроса и только если ты это включил.
-    - Ключ AEGIS_KEY: сервер слушает домашнюю сеть, чужие устройства без
-      ключа получают 401.
+    - Ключ AEGIS_KEY обязателен: сервер слушает домашнюю сеть, и без ключа
+      любое устройство в ней тратило бы твой ключ Claude. Без AEGIS_KEY
+      сервер не запускается. Ключ сравнивается hmac.compare_digest — время
+      ответа не подсказывает, сколько первых символов совпало.
     - Один файл и простые библиотеки: проще читать и запускать.
 
 С чем связан:
@@ -30,6 +32,7 @@ voice_server — сервер голоса для часов AegisDesk.
 
 from __future__ import annotations
 
+import hmac
 import io
 import json
 import logging
@@ -65,6 +68,11 @@ def load_env_file() -> None:
 load_env_file()
 
 AEGIS_KEY = os.environ.get("AEGIS_KEY", "")
+if len(AEGIS_KEY) < 8:
+    raise SystemExit(
+        "Задай AEGIS_KEY (не короче 8 символов, латиница и цифры) в server/.env — "
+        "без ключа сервер не запускается. Тот же ключ: set vkey ... на часах."
+    )
 WHISPER_MODEL = os.environ.get("AEGIS_WHISPER_MODEL", "small")
 PIPER_VOICE = os.environ.get("AEGIS_PIPER_VOICE", str(HERE / "voices" / "ru_RU-irina-medium.onnx"))
 LLM_ENABLED = os.environ.get("AEGIS_LLM", "0") == "1"
@@ -213,7 +221,7 @@ app = FastAPI(title="AegisDesk voice")
 
 @app.post("/api/voice")
 async def api_voice(request: Request, x_key: str = Header(default="")):
-    if AEGIS_KEY and x_key != AEGIS_KEY:
+    if not hmac.compare_digest(x_key.encode("utf-8"), AEGIS_KEY.encode("utf-8")):
         raise HTTPException(status_code=401, detail="bad key")
     wav_bytes = await request.body()
     if len(wav_bytes) < 1000:

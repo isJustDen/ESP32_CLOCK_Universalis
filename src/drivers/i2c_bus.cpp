@@ -4,6 +4,8 @@
 
 #include <Arduino.h>
 #include <Wire.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
 #include "pins.h"
 
@@ -29,7 +31,18 @@ static constexpr KnownDevice KNOWN_DEVICES[] = {
     {0x69, "SPS30, пыль"},
 };
 
+static SemaphoreHandle_t s_lock = nullptr;
+
+void lock() {
+    if (s_lock != nullptr) xSemaphoreTakeRecursive(s_lock, portMAX_DELAY);
+}
+
+void unlock() {
+    if (s_lock != nullptr) xSemaphoreGiveRecursive(s_lock);
+}
+
 bool begin() {
+    if (s_lock == nullptr) s_lock = xSemaphoreCreateRecursiveMutex();
     // Wire.begin(SDA, SCL, частота). Возвращает false, если пины недопустимы
     // или драйвер не смог запуститься.
     bool ok = Wire.begin(pins::I2C_SDA, pins::I2C_SCL, pins::I2C_FREQ_HZ);

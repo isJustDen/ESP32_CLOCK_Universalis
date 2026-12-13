@@ -16,6 +16,8 @@
 #include <Wire.h>
 #include <sys/time.h>
 
+#include "i2c_bus.h"
+
 namespace rtc_ds3231 {
 
 static constexpr uint8_t ADDR = 0x68;
@@ -35,6 +37,7 @@ static uint8_t fromBcd(uint8_t v) { return static_cast<uint8_t>((v >> 4) * 10 + 
 static uint8_t toBcd(uint8_t v) { return static_cast<uint8_t>(((v / 10) << 4) | (v % 10)); }
 
 static bool readRegs(uint8_t reg, uint8_t* buf, uint8_t len) {
+    i2c_bus::Guard g;  // замок шины: см. i2c_bus.h
     Wire.beginTransmission(ADDR);
     Wire.write(reg);
     if (Wire.endTransmission(false) != 0) {  // false: без STOP, сразу чтение
@@ -50,6 +53,7 @@ static bool readRegs(uint8_t reg, uint8_t* buf, uint8_t len) {
 }
 
 static bool writeRegs(uint8_t reg, const uint8_t* buf, uint8_t len) {
+    i2c_bus::Guard g;
     Wire.beginTransmission(ADDR);
     Wire.write(reg);
     Wire.write(buf, len);

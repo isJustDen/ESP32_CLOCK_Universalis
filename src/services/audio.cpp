@@ -478,6 +478,10 @@ static void taskBody(void*) {
     gpio_input_enable((gpio_num_t)pins::I2S_WS);
     // Выход всегда 48 кГц: такт не меняется, микрофон его не теряет.
     s_audio->setOutputSampleRate(Audio::SR_48000);
+    // Декодер MP3/AAC — на ядро 1. На ядре 0 Wi-Fi, TLS Telegram и курсов,
+    // веб, камера: во время TLS-рукопожатия декодер там не успевал бы,
+    // и радио щёлкало. На ядре 1 только экран и слово-активатор.
+    s_audio->setAudioTaskCore(1);
     applyVolume(cfg.volume.length() > 0 ? cfg.volume.toInt() : 10);
     Serial.printf("Звук: усилитель %s, микрофон %s, станций %d\n", ampOk ? "готов" : "ОШИБКА",
                   micOk ? "готов" : "ОШИБКА", stationCount());
@@ -586,8 +590,8 @@ static void taskBody(void*) {
 void start() {
     s_queue = xQueueCreate(8, sizeof(Cmd));
     s_stationsMutex = xSemaphoreCreateMutex();
-    // Ядро 0, приоритет 2. Декодер библиотеки работает в своей задаче
-    // (тоже ядро 0), здесь — сеть потока, команды, микрофон.
+    // Ядро 0, приоритет 2: сеть потока, команды, микрофон. Декодер
+    // библиотеки — в своей задаче на ядре 1 (см. setAudioTaskCore).
     xTaskCreatePinnedToCore(taskBody, "audio", 8192, nullptr, 2, nullptr, 0);
 }
 

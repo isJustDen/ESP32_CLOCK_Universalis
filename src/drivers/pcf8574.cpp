@@ -5,6 +5,7 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+#include "i2c_bus.h"
 #include "pins.h"
 
 namespace pcf8574 {
@@ -18,9 +19,10 @@ static constexpr uint8_t OUTPUT_MASK = (1u << ex::AMP_SD) | (1u << ex::LED_CAM_N
 // Старт: AMP_SD = 0 (усилитель выключен, не шумит), LED_CAM_N = 1 (не горит).
 static uint8_t outputs = static_cast<uint8_t>(~OUTPUT_MASK | (1u << ex::LED_CAM_N));
 
-// Wire сам защищает шину между задачами (в ядре 3.x у TwoWire есть
-// внутренняя блокировка), поэтому отдельный мьютекс здесь не нужен.
+// Wire сам не смешивает посылки разных задач, а Guard не даёт попасть
+// посреди запуска камеры (см. i2c_bus.h).
 static bool writeByte(uint8_t value) {
+    i2c_bus::Guard g;
     Wire.beginTransmission(ex::I2C_ADDR);
     Wire.write(value);
     return Wire.endTransmission() == 0;
@@ -36,6 +38,7 @@ bool begin() {
 }
 
 bool read(uint8_t& pins) {
+    i2c_bus::Guard g;
     if (Wire.requestFrom(ex::I2C_ADDR, static_cast<uint8_t>(1)) != 1) {
         return false;
     }

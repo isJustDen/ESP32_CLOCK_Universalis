@@ -71,6 +71,15 @@ void Baseline::add(float urh, uint32_t dtMs) {
     collectedMs_ = total;
 }
 
+bool Baseline::restore(float mean, uint32_t collectedMs) {
+    if (isnan(mean) || mean <= 0.0f || collectedMs == 0) {
+        return false;
+    }
+    mean_ = mean;
+    collectedMs_ = collectedMs < windowMs_ ? collectedMs : windowMs_;
+    return true;
+}
+
 float Baseline::value() const {
     return collectedMs_ >= warmupMs_ ? mean_ : NAN;
 }

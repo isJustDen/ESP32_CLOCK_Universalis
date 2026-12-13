@@ -6,6 +6,7 @@
 
 #include "air_quality.h"
 #include "core/state.h"
+#include "drivers/i2c_bus.h"
 #include "drivers/radsens.h"
 #include "drivers/rtc_ds3231.h"
 #include "drivers/scd40.h"
@@ -15,7 +16,9 @@
 #include "pins.h"
 #include "radiation_alarm.h"
 #include "threshold_alert.h"
+#include <Preferences.h>
 #include <esp_system.h>
+#include <time.h>
 
 namespace sensor_task {
 
@@ -135,6 +138,42 @@ private:
     uint32_t changingSince_ = 0;
 };
 
+// --- Фон радиации переживает перезагрузку ------------------------------------------
+// Раз в час фон пишется в NVS (раздел настроек, ключи «rad»). После включения,
+// как только известно время, он берётся обратно, если ему меньше суток.
+// Иначе после отключения света первый час порог был бы грубым (30 мкР/ч).
+static constexpr time_t MIN_VALID_TIME = 1735689600;   // 2025 год
+static constexpr uint32_t BASELINE_SAVE_MS = 3600UL * 1000UL;
+static constexpr time_t BASELINE_MAX_AGE_S = 24 * 3600;
+
+static void baselineSave(const radiation::Baseline& b) {
+    const time_t now = time(nullptr);
+    if (now < MIN_VALID_TIME || isnan(b.value())) return;
+    Preferences p;
+    if (!p.begin("rad", false)) return;
+    p.putFloat("mean", b.mean());
+    p.putUInt("ms", b.collectedMs());
+    p.putUInt("t", static_cast<uint32_t>(now));
+    p.end();
+}
+
+// true — восстановили (или решили, что нечего), больше не пытаться.
+static bool baselineLoad(radiation::Baseline& b) {
+    const time_t now = time(nullptr);
+    if (now < MIN_VALID_TIME) return false;  // ждём время
+    Preferences p;
+    if (!p.begin("rad", true)) return true;  // ещё ни разу не сохраняли
+    const float mean = p.getFloat("mean", NAN);
+    const uint32_t ms = p.getUInt("ms", 0);
+    const time_t saved = static_cast<time_t>(p.getUInt("t", 0));
+    p.end();
+    if (saved > 0 && now - saved < BASELINE_MAX_AGE_S && now >= saved && b.restore(mean, ms)) {
+        Serial.printf("Радиация: фон %.1f мкР/ч взят из памяти (сохранён %ld мин назад)\n", mean,
+                      (long)((now - saved) / 60));
+    }
+    return true;
+}
+
 static void taskBody(void*) {
     // DS3231 ищем один раз: время нужно только при старте.
     const bool rtcOk = rtc_ds3231::begin();
@@ -161,12 +200,17 @@ static void taskBody(void*) {
     threshold_alert::Alert pmAlert(35.0f, 25.0f);
     PowerWatch power;
     uint32_t lastLogMs = millis();
+    bool baselineLoaded = false;
+    uint32_t lastBaselineSaveMs = millis();
 
     TickType_t wake = xTaskGetTickCount();
     for (;;) {
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(PERIOD_MS));
         now = millis();
 
+        // Опрос целиком под замком шины: камера не начнёт запуск посреди него.
+        {
+        i2c_bus::Guard bus;
         ensure(scdSlot, now, false);
         ensure(sgpSlot, now, false);
         ensure(spsSlot, now, false);
@@ -187,12 +231,20 @@ static void taskBody(void*) {
 
         if (radSlot.present && radsens::read(rad)) radSlot.lastDataMs = now;
         if (stale(radSlot, now)) rad = radsens::Data{};
+        }  // замок шины снят
 
         // --- Радиация: тревога и собственный фон ---
         const radiation::Event ev = alarm.update(now, rad.dynamicUrh, baseline.value());
         // Во время тревоги фон не учим, иначе загрязнение поднимет порог.
         if (!alarm.active()) {
             baseline.add(rad.staticUrh, PERIOD_MS);
+        }
+        if (!baselineLoaded) {
+            baselineLoaded = baselineLoad(baseline);
+        }
+        if (now - lastBaselineSaveMs >= BASELINE_SAVE_MS) {
+            lastBaselineSaveMs = now;
+            baselineSave(baseline);
         }
         const float threshold = alarm.threshold(baseline.value());
         if (ev == radiation::Event::AlarmStarted) {

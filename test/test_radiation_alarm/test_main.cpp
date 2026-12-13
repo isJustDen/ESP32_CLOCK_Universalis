@@ -126,6 +126,19 @@ static void test_baseline_skips_nan() {
     TEST_ASSERT_EQUAL_UINT32(0, b.collectedMs());
 }
 
+static void test_baseline_restore() {
+    // Сохранили фон 12 за 5 часов — после перезагрузки он сразу рабочий.
+    Baseline b;
+    TEST_ASSERT_TRUE(b.restore(12.0f, 5 * 60 * MIN));
+    TEST_ASSERT_EQUAL_FLOAT(12.0f, b.value());
+    b.add(24.0f, 60 * MIN);  // дальше учится как обычно: (12*5+24)/6 = 14
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 14.0f, b.value());
+    Baseline bad;
+    TEST_ASSERT_FALSE(bad.restore(NAN, 60 * MIN));
+    TEST_ASSERT_FALSE(bad.restore(-1.0f, 60 * MIN));
+    TEST_ASSERT_TRUE(isnan(bad.value()));
+}
+
 static int runAll() {
     UNITY_BEGIN();
     RUN_TEST(test_threshold);
@@ -139,6 +152,7 @@ static int runAll() {
     RUN_TEST(test_baseline_is_mean);
     RUN_TEST(test_baseline_follows_slowly);
     RUN_TEST(test_baseline_skips_nan);
+    RUN_TEST(test_baseline_restore);
     return UNITY_END();
 }
 

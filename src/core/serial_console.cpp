@@ -18,12 +18,13 @@ static void printHelp() {
     Serial.println("Команды:");
     Serial.println("  show                  настройки (ключи скрыты)");
     Serial.println("  set <имя> <значение>  ssid, pass, owm, city, cmc, tz,");
-    Serial.println("                        tg, chat, report, webpass, voice, vkey, vol, radio, wake, wakecut");
+    Serial.println("                        tg, chat, report, webpass, voice, vkey, vol, radio, wake, wakecut, night, nightbri, bri");
     Serial.println("                        пример: set city Petropavlovsk,KZ");
     Serial.println("  status                Wi-Fi, время, свежесть данных");
     Serial.println("  refresh               обновить погоду, курсы, крипту сейчас");
     Serial.println("  scan                  скан шины I2C");
     Serial.println("  reboot                перезагрузка");
+    Serial.println("  crash                 проверка отчёта о сбое: нарочно уронить прошивку");
 }
 
 // «12 мин назад» или «не было».
@@ -88,7 +89,7 @@ static void execute(String line) {
         if (settings::set(name, value)) {
             Serial.printf("Сохранено: %s\n", name.c_str());
         } else {
-            Serial.println("Не знаю такой настройки. Есть: ssid, pass, owm, city, cmc, tz, tg, chat, report, webpass, voice, vkey, vol, radio, wake, wakecut");
+            Serial.println("Не знаю такой настройки. Есть: ssid, pass, owm, city, cmc, tz, tg, chat, report, webpass, voice, vkey, vol, radio, wake, wakecut, night, nightbri, bri");
         }
     } else if (cmd == "status") {
         printStatus();
@@ -102,6 +103,12 @@ static void execute(String line) {
         Serial.flush();
         delay(200);
         ESP.restart();
+    } else if (cmd == "crash") {
+        // Проверка crash_report: после перезагрузки в Telegram придёт
+        // «перезагрузились после сбоя», задача loopTask.
+        Serial.println("Нарочно роняю прошивку...");
+        Serial.flush();
+        abort();
     } else {
         Serial.printf("Неизвестная команда «%s». Набери help\n", cmd.c_str());
     }

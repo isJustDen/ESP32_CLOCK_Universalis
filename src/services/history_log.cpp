@@ -1,0 +1,191 @@
+// history_log.cpp — описание модуля в history_log.h
+
+#include "history_log.h"
+
+#include <Arduino.h>
+#include <LittleFS.h>
+#include <WebServer.h>
+#include <esp_heap_caps.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <time.h>
+
+#include "core/state.h"
+#include "history.h"
+
+namespace history_log {
+
+static constexpr time_t MIN_VALID_TIME = 1735689600;  // 2025 год: раньше — время не выставлено
+static constexpr uint32_t SAMPLE_MS = 10000;
+static constexpr uint32_t SAVE_MS = 30UL * 60UL * 1000UL;
+static const char* FILE_NAME = "/history.bin";
+
+static history::Ring* s_ring = nullptr;
+static SemaphoreHandle_t s_mutex = nullptr;
+static bool s_fsOk = false;
+
+static void load() {
+    File f = LittleFS.open(FILE_NAME, "r");
+    if (!f) {
+        Serial.println("История: файла нет, начинаю заново");
+        return;
+    }
+    history::FileHeader h = {};
+    const size_t fileSize = f.size();
+    const size_t n = f.read(reinterpret_cast<uint8_t*>(&h), sizeof(h)) == sizeof(h)
+                         ? history::pointsInFile(h, fileSize, history::CAPACITY)
+                         : 0;
+    for (size_t i = 0; i < n; ++i) {
+        history::Point p;
+        if (f.read(reinterpret_cast<uint8_t*>(&p), sizeof(p)) != sizeof(p)) break;
+        s_ring->push(p);
+    }
+    f.close();
+    Serial.printf("История: загружено %u точек\n", (unsigned)s_ring->size());
+}
+
+// Пишем во временный файл и переименовываем: если питание пропадёт
+// посреди записи, старый файл останется целым.
+static void save() {
+    if (!s_fsOk) return;
+    File f = LittleFS.open("/history.tmp", "w");
+    if (!f) return;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    const history::FileHeader h = {history::FILE_MAGIC, static_cast<uint32_t>(s_ring->size())};
+    bool ok = f.write(reinterpret_cast<const uint8_t*>(&h), sizeof(h)) == sizeof(h);
+    for (size_t i = 0; ok && i < s_ring->size(); ++i) {
+        ok = f.write(reinterpret_cast<const uint8_t*>(&s_ring->at(i)), sizeof(history::Point)) ==
+             sizeof(history::Point);
+    }
+    xSemaphoreGive(s_mutex);
+    f.close();
+    if (ok) {
+        LittleFS.remove(FILE_NAME);
+        LittleFS.rename("/history.tmp", FILE_NAME);
+    } else {
+        Serial.println("История: не удалось сохранить (место во флеш?)");
+    }
+}
+
+static void taskBody(void*) {
+    history::Averager avg;
+    uint32_t lastSaveMs = millis();
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(SAMPLE_MS));
+        const time_t now = time(nullptr);
+        if (now < MIN_VALID_TIME) {
+            continue;  // время ещё не известно
+        }
+        const state::Snapshot s = state::get();
+        float v[history::METRIC_COUNT];
+        v[history::Co2] = s.air.co2Ppm;
+        v[history::Pm25] = s.air.pm25;
+        v[history::Temp] = s.air.temperatureC;
+        v[history::Humidity] = s.air.humidityPct;
+        v[history::Voc] = s.air.vocIndex;
+        v[history::Rad] = s.radStatic;
+        if (avg.add(static_cast<uint32_t>(now), v)) {
+            history::Point p;
+            if (avg.take(p)) {
+                xSemaphoreTake(s_mutex, portMAX_DELAY);
+                s_ring->push(p);
+                xSemaphoreGive(s_mutex);
+            }
+        }
+        if (millis() - lastSaveMs >= SAVE_MS) {
+            lastSaveMs = millis();
+            save();
+        }
+    }
+}
+
+void start() {
+    void* mem = heap_caps_malloc(history::CAPACITY * sizeof(history::Point), MALLOC_CAP_SPIRAM);
+    s_mutex = xSemaphoreCreateMutex();
+    if (mem == nullptr || s_mutex == nullptr) {
+        Serial.println("История: нет памяти");
+        return;
+    }
+    s_ring = new history::Ring(static_cast<history::Point*>(mem), history::CAPACITY);
+    // true — отформатировать раздел, если он пустой или от старой таблицы разделов.
+    s_fsOk = LittleFS.begin(true);
+    if (s_fsOk) {
+        load();
+    } else {
+        Serial.println("История: LittleFS не запустилась, храню только до перезагрузки");
+    }
+    // Ядро 0, приоритет 1: работа раз в 10 с.
+    xTaskCreatePinnedToCore(taskBody, "history", 4096, nullptr, 1, nullptr, 0);
+}
+
+size_t size() { return s_ring != nullptr ? s_ring->size() : 0; }
+
+void sendJson(WebServer& server, uint32_t hours) {
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "application/json; charset=utf-8", "");
+    if (s_ring == nullptr) {
+        server.sendContent("{}");
+        server.sendContent("");
+        return;
+    }
+    // Копия нужного куска под мьютексом (до 32 КБ в PSRAM), чтобы не держать
+    // мьютекс, пока данные медленно уходят по Wi-Fi.
+    const uint32_t now = static_cast<uint32_t>(time(nullptr));
+    const uint32_t from = now - hours * 3600;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    size_t first = 0;
+    while (first < s_ring->size() && s_ring->at(first).time < from) ++first;
+    const size_t n = s_ring->size() - first;
+    history::Point* pts =
+        static_cast<history::Point*>(heap_caps_malloc((n ? n : 1) * sizeof(history::Point), MALLOC_CAP_SPIRAM));
+    if (pts != nullptr) {
+        for (size_t i = 0; i < n; ++i) pts[i] = s_ring->at(first + i);
+    }
+    xSemaphoreGive(s_mutex);
+    if (pts == nullptr || n == 0) {
+        server.sendContent("{\"t0\":0,\"step\":300,\"n\":0}");
+        server.sendContent("");
+        heap_caps_free(pts);
+        return;
+    }
+
+    // Сетка с шагом 5 минут от первой точки: пропуски (часы были выключены) — null.
+    const uint32_t t0 = pts[0].time;
+    const size_t slots = (pts[n - 1].time - t0) / history::STEP_S + 1;
+    String chunk;
+    chunk.reserve(1200);
+    chunk = "{\"t0\":";
+    chunk += t0;
+    chunk += ",\"step\":";
+    chunk += history::STEP_S;
+    chunk += ",\"n\":";
+    chunk += slots;
+    for (int m = 0; m < history::METRIC_COUNT; ++m) {
+        chunk += ",\"";
+        chunk += history::metricKey(history::Metric(m));
+        chunk += "\":[";
+        size_t k = 0;
+        for (size_t slot = 0; slot < slots; ++slot) {
+            if (slot) chunk += ',';
+            const uint32_t t = t0 + slot * history::STEP_S;
+            while (k < n && pts[k].time < t) ++k;
+            const int16_t v = (k < n && pts[k].time == t) ? pts[k].value[m] : history::NONE;
+            if (v == history::NONE) {
+                chunk += "null";
+            } else {
+                chunk += String(history::decode(v, history::Metric(m)), history::scale(history::Metric(m)) > 1 ? 1 : 0);
+            }
+            if (chunk.length() > 1000) {
+                server.sendContent(chunk);
+                chunk = "";
+            }
+        }
+        chunk += "]";
+    }
+    chunk += "}";
+    server.sendContent(chunk);
+    server.sendContent("");  // конец ответа
+    heap_caps_free(pts);
+}
+
+}  // namespace history_log

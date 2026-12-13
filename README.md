@@ -6,7 +6,7 @@
 
 ## Сборка
 
-VS Code + PlatformIO. Открыть корень репозитория, нажать Build. Прошивка через USB-C с CH343, лог Serial через USB-C «OTG» (GPIO43 занят дисплеем). Инструкции к этапам: [проверка платы](docs/stage1_board_check.md), [дисплей, тач, LVGL](docs/stage2_display.md).
+VS Code + PlatformIO. Открыть корень репозитория, нажать Build. Прошивка через USB-C с CH343, лог Serial через USB-C «OTG» (GPIO43 занят дисплеем). Инструкции к этапам: [проверка платы](docs/stage1_board_check.md), [дисплей, тач, LVGL](docs/stage2_display.md), [датчики, энкодер, русский текст](docs/stage3_sensors.md).
 
 ## Структура
 
@@ -16,11 +16,13 @@ partitions.csv        разделы флеш 16 МБ (черновик)
 include/pins.h        все номера пинов в одном месте
 include/lv_conf.h     настройки LVGL
 src/main.cpp          точка входа: запускает модули по порядку
-src/core/             общее: сведения о плате, позже хранилище состояния, события, настройки
-src/drivers/          работа с железом: шина I2C, дисплей и тач, позже датчики, I2S, камера
-src/services/         (этап 3+) время, погода, крипта, курсы, оценка воздуха, тревоги, Telegram
-src/ui/               связка с LVGL (lvgl_port), экраны, позже тема и шрифты
-test/                 (этап 3+) тесты логики на компьютере
+src/core/             общее: сведения о плате, общее состояние (state), задачи датчиков и ввода
+src/drivers/          работа с железом: I2C, дисплей и тач, SCD40, SGP41, SPS30, RadSens, DS3231, PCF8574
+src/services/         (этап 4+) погода, крипта, курсы, Telegram
+src/ui/               связка с LVGL (lvgl_port), русские шрифты (fonts), экраны
+lib/aegis_logic/      чистая логика без Arduino: оценка воздуха, тревога по радиации, энкодер
+assets/fonts/         шрифт Montserrat с кириллицей (лицензия OFL), вшит в прошивку
+test/                 тесты логики (Unity): pio test -e aegisdesk на плате, -e native на ПК (нужен gcc)
 docs/                 объяснения: совместимость с v1, инструкции к этапам
 legacy/v1/            код v1 без изменений, удалим после этапа 3
 ```

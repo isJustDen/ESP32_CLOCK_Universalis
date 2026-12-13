@@ -1,0 +1,179 @@
+// sensor_task.cpp — описание модуля в sensor_task.h
+
+#include "sensor_task.h"
+
+#include <Arduino.h>
+
+#include "air_quality.h"
+#include "core/state.h"
+#include "drivers/radsens.h"
+#include "drivers/rtc_ds3231.h"
+#include "drivers/scd40.h"
+#include "drivers/sgp41.h"
+#include "drivers/sps30.h"
+#include "radiation_alarm.h"
+
+namespace sensor_task {
+
+static constexpr uint32_t PERIOD_MS = 1000;          // шаг опроса
+static constexpr uint32_t RETRY_MS = 30000;          // повторный поиск датчика
+static constexpr uint32_t STALE_MS = 30000;          // через сколько данные «протухли»
+static constexpr uint32_t LOG_PERIOD_MS = 60000;     // сводка в лог
+
+// Один датчик: найден ли, когда пробовали найти, когда были свежие данные.
+struct Slot {
+    const char* name;
+    bool (*beginFn)();
+    bool present = false;
+    uint32_t lastTryMs = 0;
+    uint32_t lastDataMs = 0;
+};
+
+static Slot scdSlot{"SCD40", scd40::begin};
+static Slot sgpSlot{"SGP41", sgp41::begin};
+static Slot spsSlot{"SPS30", sps30::begin};
+static Slot radSlot{"RadSens", radsens::begin};
+
+// Пробует найти датчик, если его нет и с прошлой попытки прошло RETRY_MS.
+static void ensure(Slot& slot, uint32_t now, bool first) {
+    if (slot.present) {
+        return;
+    }
+    if (!first && now - slot.lastTryMs < RETRY_MS) {
+        return;
+    }
+    slot.lastTryMs = now;
+    slot.present = slot.beginFn();
+    if (slot.present) {
+        slot.lastDataMs = now;  // даём датчику время выдать первые данные
+    }
+}
+
+// Датчик молчит дольше STALE_MS — считаем, что его отключили.
+static bool stale(Slot& slot, uint32_t now) {
+    if (!slot.present) {
+        return true;
+    }
+    if (now - slot.lastDataMs > STALE_MS) {
+        Serial.printf("%s: нет данных %lu с, ищем заново\n", slot.name,
+                      (unsigned long)(STALE_MS / 1000));
+        slot.present = false;
+        slot.lastTryMs = now;
+        return true;
+    }
+    return false;
+}
+
+static void printSummary(const state::Snapshot& s) {
+    Serial.printf("Датчики: CO2 %.0f ppm, T %.1f C, RH %.0f %%, PM2.5 %.1f, VOC %.0f, NOx %.0f, "
+                  "радиация %.1f мкР/ч (фон %.1f, порог %.1f%s). Воздух: %s, %s\n",
+                  s.air.co2Ppm, s.air.temperatureC, s.air.humidityPct, s.air.pm25,
+                  s.air.vocIndex, s.air.noxIndex, s.radDynamic, s.radBaseline, s.radThreshold,
+                  s.radAlarm ? ", ТРЕВОГА" : "", air_quality::levelName(s.airResult.overall),
+                  s.airResult.advice);
+}
+
+static void taskBody(void*) {
+    // DS3231 ищем один раз: время нужно только при старте.
+    const bool rtcOk = rtc_ds3231::begin();
+    const bool rtcValid = rtc_ds3231::timeValid();
+
+    uint32_t now = millis();
+    ensure(scdSlot, now, true);
+    ensure(sgpSlot, now, true);
+    ensure(spsSlot, now, true);
+    ensure(radSlot, now, true);
+
+    // Последние значения каждого датчика (живут между итерациями,
+    // потому что SCD40 даёт данные раз в 5 с, а мы крутимся раз в 1 с).
+    scd40::Data scd;
+    sgp41::Data sgp;
+    sps30::Data sps;
+    radsens::Data rad;
+
+    radiation::Alarm alarm;
+    radiation::Baseline baseline;
+    uint32_t lastLogMs = millis();
+
+    TickType_t wake = xTaskGetTickCount();
+    for (;;) {
+        vTaskDelayUntil(&wake, pdMS_TO_TICKS(PERIOD_MS));
+        now = millis();
+
+        ensure(scdSlot, now, false);
+        ensure(sgpSlot, now, false);
+        ensure(spsSlot, now, false);
+        ensure(radSlot, now, false);
+
+        // --- Опрос ---
+        if (scdSlot.present && scd40::poll(scd)) scdSlot.lastDataMs = now;
+        if (stale(scdSlot, now)) scd = scd40::Data{};
+
+        // SGP41 — каждую секунду, с температурой и влажностью от SCD40.
+        if (sgpSlot.present && sgp41::update(scd.temperatureC, scd.humidityPct, sgp)) {
+            sgpSlot.lastDataMs = now;
+        }
+        if (stale(sgpSlot, now)) sgp = sgp41::Data{};
+
+        if (spsSlot.present && sps30::poll(sps)) spsSlot.lastDataMs = now;
+        if (stale(spsSlot, now)) sps = sps30::Data{};
+
+        if (radSlot.present && radsens::read(rad)) radSlot.lastDataMs = now;
+        if (stale(radSlot, now)) rad = radsens::Data{};
+
+        // --- Радиация: тревога и собственный фон ---
+        const radiation::Event ev = alarm.update(now, rad.dynamicUrh, baseline.value());
+        // Во время тревоги фон не учим, иначе загрязнение поднимет порог.
+        if (!alarm.active()) {
+            baseline.add(rad.staticUrh, PERIOD_MS);
+        }
+        const float threshold = alarm.threshold(baseline.value());
+        if (ev == radiation::Event::AlarmStarted) {
+            Serial.printf("!!! РАДИАЦИЯ: тревога, %.1f мкР/ч выше порога %.1f уже 3 минуты\n",
+                          rad.dynamicUrh, threshold);
+        } else if (ev == radiation::Event::AlarmCleared) {
+            Serial.printf("Радиация: норма восстановлена, %.1f мкР/ч\n", rad.dynamicUrh);
+        }
+
+        // --- Оценка воздуха ---
+        air_quality::Readings air;
+        air.co2Ppm = scd.co2Ppm;
+        air.temperatureC = scd.temperatureC;
+        air.humidityPct = scd.humidityPct;
+        air.pm25 = sps.pm25;
+        air.vocIndex = sgp.vocIndex;
+        air.noxIndex = sgp.noxIndex;
+        const air_quality::Result result = air_quality::evaluate(air);
+
+        state::modify([&](state::Snapshot& s) {
+            s.air = air;
+            s.pm1 = sps.pm1;
+            s.pm10 = sps.pm10;
+            s.airResult = result;
+            s.radDynamic = rad.dynamicUrh;
+            s.radStatic = rad.staticUrh;
+            s.radBaseline = baseline.value();
+            s.radThreshold = threshold;
+            s.radAlarm = alarm.active();
+            s.hasScd40 = scdSlot.present;
+            s.hasSgp41 = sgpSlot.present;
+            s.hasSps30 = spsSlot.present;
+            s.hasRadsens = radSlot.present;
+            s.hasRtc = rtcOk;
+            s.rtcTimeValid = rtcValid;
+        });
+
+        if (now - lastLogMs >= LOG_PERIOD_MS) {
+            lastLogMs = now;
+            printSummary(state::get());
+        }
+    }
+}
+
+void start() {
+    // Ядро 0: интерфейс живёт на ядре 1. Приоритет 3 — выше loop() (1),
+    // ниже задачи ввода (4), которой важна быстрая реакция.
+    xTaskCreatePinnedToCore(taskBody, "sensors", 6144, nullptr, 3, nullptr, 0);
+}
+
+}  // namespace sensor_task

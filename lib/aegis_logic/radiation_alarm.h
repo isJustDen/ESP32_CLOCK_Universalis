@@ -70,4 +70,36 @@ private:
     uint32_t crossingSinceMs_ = 0;
 };
 
+// Собственный фон помещения: среднее за последние сутки.
+// Пока данных меньше warmupMs (по умолчанию 1 час), value() = NAN
+// и тревога считает порог от minThreshold (30 мкР/ч).
+// Как считаем: первые сутки — обычное среднее всех значений,
+// дальше — скользящее среднее (экспоненциальное) с постоянной 24 часа:
+// новое значение двигает среднее на долю dt / 24 ч. Хранить сотни тысяч
+// значений не нужно, достаточно одного числа.
+// Значения во время тревоги в фон не добавляем (это решает вызывающий код),
+// иначе загрязнение подняло бы фон, а с ним и порог.
+class Baseline {
+public:
+    explicit Baseline(uint32_t windowMs = 24UL * 3600UL * 1000UL,
+                      uint32_t warmupMs = 3600UL * 1000UL)
+        : windowMs_(windowMs), warmupMs_(warmupMs) {}
+
+    // urh — значение (лучше «статическое» RadSens, оно спокойнее),
+    // dtMs — сколько времени прошло с прошлого значения. NAN пропускается.
+    void add(float urh, uint32_t dtMs);
+
+    // Фон или NAN, если данных ещё мало.
+    float value() const;
+
+    // Сколько данных набрано, мс (не больше windowMs).
+    uint32_t collectedMs() const { return collectedMs_; }
+
+private:
+    uint32_t windowMs_;
+    uint32_t warmupMs_;
+    float mean_ = NAN;
+    uint32_t collectedMs_ = 0;
+};
+
 }  // namespace radiation

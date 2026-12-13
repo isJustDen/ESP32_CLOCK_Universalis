@@ -5,7 +5,11 @@
 #include <Arduino.h>
 #include <lvgl.h>
 
+#include <time.h>
+
 #include "drivers/display.h"
+#include "ui/fonts.h"
+#include "ui/screens/sensors_screen.h"
 
 namespace test_screen {
 
@@ -15,37 +19,54 @@ static constexpr uint8_t DEFAULT_BRIGHTNESS = 200;
 // Элементы, которые обновляются после создания. static внутри файла:
 // снаружи их никто не видит, это не «глобальные переменные на весь проект».
 static lv_obj_t* s_uptimeLabel = nullptr;
+static lv_obj_t* s_clockHint   = nullptr;
 static lv_obj_t* s_touchLabel  = nullptr;
 static lv_obj_t* s_touchMark   = nullptr;
 static lv_obj_t* s_memLabel    = nullptr;
 
-// --- Экран 1: время работы ------------------------------------------------------
+// --- Экран 1: часы ---------------------------------------------------------------
 // Таймер LVGL раз в секунду меняет текст. LVGL перерисует только
 // прямоугольник с цифрами, а не весь экран — поэтому мерцания нет.
-static void uptimeTimerCb(lv_timer_t* timer) {
+// Время раньше 2025 года = часы ещё не выставлены (нет DS3231 и интернета):
+// тогда показываем время работы с момента включения.
+static constexpr time_t MIN_VALID_TIME = 1735689600;  // 2025-01-01 UTC
+
+static void clockTimerCb(lv_timer_t* timer) {
     (void)timer;
-    uint32_t s = millis() / 1000;
+    const time_t now = time(nullptr);
+    if (now >= MIN_VALID_TIME) {
+        struct tm t;
+        gmtime_r(&now, &t);  // пока UTC; часовой пояс добавим с настройками
+        lv_label_set_text_fmt(s_uptimeLabel, "%02d:%02d:%02d", t.tm_hour, t.tm_min, t.tm_sec);
+        lv_label_set_text_fmt(s_clockHint, "%02d.%02d.%04d, UTC", t.tm_mday, t.tm_mon + 1,
+                              t.tm_year + 1900);
+        return;
+    }
+    const uint32_t s = millis() / 1000;
     lv_label_set_text_fmt(s_uptimeLabel, "%02lu:%02lu:%02lu",
                           (unsigned long)(s / 3600), (unsigned long)(s / 60 % 60),
                           (unsigned long)(s % 60));
+    lv_label_set_text(s_clockHint, "Часы не выставлены: время с включения");
 }
 
 static void buildClockTile(lv_obj_t* tile) {
     lv_obj_t* title = lv_label_create(tile);
-    lv_label_set_text(title, "AegisDesk v2 - stage 2");
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
+    lv_label_set_text(title, "AegisDesk v2");
+    lv_obj_set_style_text_font(title, fonts::large(), 0);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 16);
 
     s_uptimeLabel = lv_label_create(tile);
-    lv_obj_set_style_text_font(s_uptimeLabel, &lv_font_montserrat_48, 0);
+    lv_obj_set_style_text_font(s_uptimeLabel, fonts::huge(), 0);
     lv_label_set_text(s_uptimeLabel, "00:00:00");
     lv_obj_center(s_uptimeLabel);
 
-    lv_obj_t* hint = lv_label_create(tile);
-    lv_label_set_text(hint, "uptime  |  swipe left " LV_SYMBOL_RIGHT);
-    lv_obj_align(hint, LV_ALIGN_BOTTOM_MID, 0, -16);
+    s_clockHint = lv_label_create(tile);
+    lv_obj_set_style_text_font(s_clockHint, fonts::normal(), 0);
+    lv_label_set_text(s_clockHint, "");
+    lv_obj_align(s_clockHint, LV_ALIGN_BOTTOM_MID, 0, -40);
 
-    lv_timer_create(uptimeTimerCb, 1000, nullptr);
+    clockTimerCb(nullptr);
+    lv_timer_create(clockTimerCb, 1000, nullptr);
 }
 
 // --- Экран 2: проверка тача ------------------------------------------------------
@@ -70,11 +91,12 @@ static void touchAreaCb(lv_event_t* e) {
 
 static void buildTouchTile(lv_obj_t* tile) {
     lv_obj_t* title = lv_label_create(tile);
-    lv_label_set_text(title, "Touch test: tap the corners and the center");
+    lv_label_set_text(title, "Проверка тача: нажимай на точки");
+    lv_obj_set_style_text_font(title, fonts::normal(), 0);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 8);
 
     s_touchLabel = lv_label_create(tile);
-    lv_obj_set_style_text_font(s_touchLabel, &lv_font_montserrat_28, 0);
+    lv_obj_set_style_text_font(s_touchLabel, fonts::large(), 0);
     lv_label_set_text(s_touchLabel, "x = -   y = -");
     lv_obj_align(s_touchLabel, LV_ALIGN_BOTTOM_MID, 0, -8);
 
@@ -116,15 +138,15 @@ static void brightnessCb(lv_event_t* e) {
 
 static void memTimerCb(lv_timer_t* timer) {
     (void)timer;
-    lv_label_set_text_fmt(s_memLabel, "SRAM free: %lu KB\nPSRAM free: %lu KB",
+    lv_label_set_text_fmt(s_memLabel, "Свободно SRAM: %lu КБ\nСвободно PSRAM: %lu КБ",
                           (unsigned long)(ESP.getFreeHeap() / 1024),
                           (unsigned long)(ESP.getFreePsram() / 1024));
 }
 
 static void buildSettingsTile(lv_obj_t* tile) {
     lv_obj_t* title = lv_label_create(tile);
-    lv_label_set_text(title, LV_SYMBOL_LEFT " Backlight");
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
+    lv_label_set_text(title, "Подсветка");
+    lv_obj_set_style_text_font(title, fonts::large(), 0);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 16);
 
     lv_obj_t* slider = lv_slider_create(tile);
@@ -135,22 +157,28 @@ static void buildSettingsTile(lv_obj_t* tile) {
     lv_obj_add_event_cb(slider, brightnessCb, LV_EVENT_VALUE_CHANGED, nullptr);
 
     s_memLabel = lv_label_create(tile);
+    lv_obj_set_style_text_font(s_memLabel, fonts::normal(), 0);
     lv_obj_align(s_memLabel, LV_ALIGN_CENTER, 0, 40);
     memTimerCb(nullptr);
     lv_timer_create(memTimerCb, 2000, nullptr);
 }
 
 void build() {
+    // Шрифты первыми: экраны ниже уже ими пользуются.
+    fonts::begin();
+
     // tileview — набор «плиток», между которыми листают жестом.
     lv_obj_t* tv = lv_tileview_create(lv_screen_active());
     // Полосу прокрутки не показываем: на маленьком экране она мешает.
     lv_obj_set_scrollbar_mode(tv, LV_SCROLLBAR_MODE_OFF);
 
     // Аргументы: столбец, строка, куда можно уйти с этой плитки.
-    lv_obj_t* t1 = lv_tileview_add_tile(tv, 0, 0, LV_DIR_RIGHT);
-    lv_obj_t* t2 = lv_tileview_add_tile(tv, 1, 0, LV_DIR_HOR);  // HOR = влево и вправо
-    lv_obj_t* t3 = lv_tileview_add_tile(tv, 2, 0, LV_DIR_LEFT);
+    lv_obj_t* t0 = lv_tileview_add_tile(tv, 0, 0, LV_DIR_RIGHT);
+    lv_obj_t* t1 = lv_tileview_add_tile(tv, 1, 0, LV_DIR_HOR);  // HOR = влево и вправо
+    lv_obj_t* t2 = lv_tileview_add_tile(tv, 2, 0, LV_DIR_HOR);
+    lv_obj_t* t3 = lv_tileview_add_tile(tv, 3, 0, LV_DIR_LEFT);
 
+    sensors_screen::build(t0);
     buildClockTile(t1);
     buildTouchTile(t2);
     buildSettingsTile(t3);

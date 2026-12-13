@@ -45,3 +45,34 @@ Event Alarm::update(uint32_t nowMs, float dynamicUrh, float baselineUrh) {
 }
 
 }  // namespace radiation
+
+namespace radiation {
+
+void Baseline::add(float urh, uint32_t dtMs) {
+    if (isnan(urh) || dtMs == 0) {
+        return;
+    }
+    if (isnan(mean_)) {
+        mean_ = urh;
+        collectedMs_ = dtMs < windowMs_ ? dtMs : windowMs_;
+        return;
+    }
+    // Пока данных меньше окна — обычное среднее (вес = доля нового куска
+    // во всём набранном времени). Когда окно заполнено, вес = dt / окно.
+    uint32_t total = collectedMs_ + dtMs;
+    if (total > windowMs_ || total < collectedMs_) {  // второе — защита от переполнения
+        total = windowMs_;
+    }
+    float weight = static_cast<float>(dtMs) / static_cast<float>(total);
+    if (weight > 1.0f) {
+        weight = 1.0f;
+    }
+    mean_ += (urh - mean_) * weight;
+    collectedMs_ = total;
+}
+
+float Baseline::value() const {
+    return collectedMs_ >= warmupMs_ ? mean_ : NAN;
+}
+
+}  // namespace radiation

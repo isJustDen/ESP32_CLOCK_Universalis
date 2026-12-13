@@ -93,6 +93,39 @@ static void test_millis_overflow() {
     TEST_ASSERT_EQUAL(Event::AlarmStarted, feed(a, now, 4 * MIN, 50.0f, 15.0f));
 }
 
+// --- Собственный фон --------------------------------------------------------------
+
+static void test_baseline_warmup() {
+    Baseline b;  // окно 24 ч, прогрев 1 ч
+    b.add(15.0f, 30 * MIN);
+    TEST_ASSERT_TRUE(isnan(b.value()));   // полчаса — ещё рано
+    b.add(15.0f, 30 * MIN);
+    TEST_ASSERT_EQUAL_FLOAT(15.0f, b.value());
+}
+
+static void test_baseline_is_mean() {
+    // Первые сутки — обычное среднее: час по 10 и час по 20 = 15.
+    Baseline b;
+    b.add(10.0f, 60 * MIN);
+    b.add(20.0f, 60 * MIN);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 15.0f, b.value());
+}
+
+static void test_baseline_follows_slowly() {
+    // Сутки по 10, потом час по 20: фон сдвинулся мало (около 10.4).
+    Baseline b;
+    for (int h = 0; h < 24; ++h) b.add(10.0f, 60 * MIN);
+    b.add(20.0f, 60 * MIN);
+    TEST_ASSERT_FLOAT_WITHIN(0.1f, 10.42f, b.value());
+    TEST_ASSERT_EQUAL_UINT32(24UL * 60 * MIN, b.collectedMs());
+}
+
+static void test_baseline_skips_nan() {
+    Baseline b;
+    b.add(NAN, 2 * 60 * MIN);
+    TEST_ASSERT_EQUAL_UINT32(0, b.collectedMs());
+}
+
 static int runAll() {
     UNITY_BEGIN();
     RUN_TEST(test_threshold);
@@ -102,6 +135,10 @@ static int runAll() {
     RUN_TEST(test_dip_restarts_countdown);
     RUN_TEST(test_nan_does_not_trigger);
     RUN_TEST(test_millis_overflow);
+    RUN_TEST(test_baseline_warmup);
+    RUN_TEST(test_baseline_is_mean);
+    RUN_TEST(test_baseline_follows_slowly);
+    RUN_TEST(test_baseline_skips_nan);
     return UNITY_END();
 }
 

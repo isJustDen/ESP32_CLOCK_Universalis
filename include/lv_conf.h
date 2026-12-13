@@ -40,12 +40,18 @@
 #define LV_USE_PERF_MONITOR 1
 
 // Встроенные шрифты Montserrat. ВНИМАНИЕ: в них нет кириллицы.
-// Русские шрифты сгенерируем отдельно (lv_font_conv) и положим в src/ui/fonts.
+// Нужны как запасные и как источник значков LV_SYMBOL_...
+// Русский текст рисуется из TTF (см. ниже и src/ui/fonts.h).
 #define LV_FONT_MONTSERRAT_14 1
 #define LV_FONT_MONTSERRAT_20 1
 #define LV_FONT_MONTSERRAT_28 1
 #define LV_FONT_MONTSERRAT_48 1
 // Шрифт по умолчанию LVGL сама берёт Montserrat 14 (он включён выше).
+
+// Tiny TTF: LVGL рисует буквы прямо из файла .ttf (с кириллицей).
+// Файл лежит в памяти (вшит в прошивку), файловая система не нужна.
+#define LV_USE_TINY_TTF 1
+#define LV_TINY_TTF_FILE_SUPPORT 0
 
 // Тёмная тема по умолчанию: настольный прибор, ночью не слепит.
 #define LV_THEME_DEFAULT_DARK 1

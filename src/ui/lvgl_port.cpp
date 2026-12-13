@@ -16,7 +16,7 @@ static constexpr int BUF_LINES = 40;
 static constexpr size_t BUF_BYTES = display::WIDTH * BUF_LINES * sizeof(uint16_t);
 
 // Параметры задачи ui.
-static constexpr uint32_t UI_TASK_STACK = 8192;   // байт; LVGL любит стек
+static constexpr uint32_t UI_TASK_STACK = 16384;  // байт; LVGL и растеризация TTF любят стек
 static constexpr UBaseType_t UI_TASK_PRIO = 2;    // выше простоя, ниже Wi-Fi
 static constexpr BaseType_t UI_TASK_CORE = 1;     // ядро 1: Wi-Fi живёт на ядре 0
 static constexpr uint32_t UI_PERIOD_MS = 5;

@@ -268,6 +268,8 @@ static const char* fieldLabel(const char* name) {
     if (!strcmp(name, "night")) return "Ночной режим: часы ночи, например 23-7 (пусто — выключен)";
     if (!strcmp(name, "nightbri")) return "Яркость экрана ночью 1–255 (пусто = 8)";
     if (!strcmp(name, "bri")) return "Яркость экрана днём 1–255 (пусто = 200)";
+    if (!strcmp(name, "leds")) return "Адресная лента: число светодиодов до 60 (пусто — выключена)";
+    if (!strcmp(name, "ledbri")) return "Яркость ленты 1–255 (пусто = 64)";
     return name;
 }
 

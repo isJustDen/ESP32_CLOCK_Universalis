@@ -61,4 +61,31 @@ bool poll(Data& out) {
     return true;
 }
 
+// Обе команды работают только когда измерение остановлено.
+bool calibrate(uint16_t targetPpm, int& correction) {
+    if (!started) return false;
+    sensor.stopPeriodicMeasurement();  // внутри пауза 500 мс
+    uint16_t frc = 0xFFFF;
+    const int16_t err = sensor.performForcedRecalibration(targetPpm, frc);
+    sensor.startPeriodicMeasurement();
+    // 0xFFFF — датчик отказал (обычно мерил меньше 3 минут перед командой).
+    if (err != 0 || frc == 0xFFFF) {
+        Serial.printf("SCD40: калибровка не удалась (ошибка %d)\n", err);
+        return false;
+    }
+    correction = static_cast<int>(frc) - 0x8000;
+    Serial.printf("SCD40: откалиброван на %u ppm, поправка %+d ppm\n", targetPpm, correction);
+    return true;
+}
+
+bool setAutoCalibration(bool on) {
+    if (!started) return false;
+    sensor.stopPeriodicMeasurement();
+    const int16_t err = sensor.setAutomaticSelfCalibrationEnabled(on ? 1 : 0);
+    sensor.startPeriodicMeasurement();
+    Serial.printf("SCD40: автокалибровка %s%s\n", on ? "включена" : "выключена",
+                  err != 0 ? " — ОШИБКА" : "");
+    return err == 0;
+}
+
 }  // namespace scd40

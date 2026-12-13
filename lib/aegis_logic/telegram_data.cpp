@@ -116,4 +116,25 @@ bool isLocalIPv4(uint8_t a, uint8_t b) {
            (a == 100 && b >= 64 && b <= 127);  // 100.64.0.0/10: Tailscale и подобные VPN
 }
 
+int32_t parseDuration(const char* text) {
+    if (text == nullptr) return -1;
+    while (*text == ' ') ++text;
+    if (strcmp(text, "off") == 0 || strcmp(text, "0") == 0) return 0;
+    int32_t n = 0;
+    int digits = 0;
+    while (*text >= '0' && *text <= '9' && digits < 5) {
+        n = n * 10 + (*text++ - '0');
+        ++digits;
+    }
+    if (digits == 0 || n == 0) return -1;
+    int32_t unit = 3600;  // без буквы — часы
+    if (*text == 'm' || *text == 'M') { unit = 60; ++text; }
+    else if (*text == 'h' || *text == 'H') { unit = 3600; ++text; }
+    else if (*text == 'd' || *text == 'D') { unit = 86400; ++text; }
+    while (*text == ' ') ++text;
+    if (*text != '\0') return -1;
+    const int64_t s = static_cast<int64_t>(n) * unit;
+    return s > 7 * 86400 ? 7 * 86400 : static_cast<int32_t>(s);
+}
+
 }  // namespace telegram_data

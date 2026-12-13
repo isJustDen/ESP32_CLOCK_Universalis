@@ -270,6 +270,11 @@ static const char* fieldLabel(const char* name) {
     if (!strcmp(name, "bri")) return "Яркость экрана днём 1–255 (пусто = 200)";
     if (!strcmp(name, "leds")) return "Адресная лента: число светодиодов до 60 (пусто — выключена)";
     if (!strcmp(name, "ledbri")) return "Яркость ленты 1–255 (пусто = 64)";
+    if (!strcmp(name, "co2asc")) return "Автокалибровка CO₂: 0 — выключить (если не проветриваешь неделями), пусто — включена";
+    if (!strcmp(name, "quiet")) return "Тихие часы бота, например 23-8: CO₂ и пыль ночью не присылать";
+    if (!strcmp(name, "alarm")) return "Будильник, например 7:00 (пусто — выключен)";
+    if (!strcmp(name, "alarmdays")) return "Дни будильника: 12345 — будни, 67 — выходные, пусто — каждый день";
+    if (!strcmp(name, "alarmst")) return "Станция будильника: номер в списке радио (пусто = 1)";
     return name;
 }
 

@@ -5,6 +5,7 @@
 #include <Arduino.h>
 #include <time.h>
 
+#include "core/sensor_task.h"
 #include "core/settings.h"
 #include "core/state.h"
 #include "drivers/i2c_bus.h"
@@ -18,12 +19,14 @@ static void printHelp() {
     Serial.println("Команды:");
     Serial.println("  show                  настройки (ключи скрыты)");
     Serial.println("  set <имя> <значение>  ssid, pass, owm, city, cmc, tz,");
-    Serial.println("                        tg, chat, report, webpass, voice, vkey, vol, radio, wake, wakecut, night, nightbri, bri, leds, ledbri");
+    Serial.println("                        tg, chat, report, webpass, voice, vkey, vol, radio, wake, wakecut, night, nightbri, bri, leds, ledbri,\n"
+                   "                        co2asc, quiet, alarm, alarmdays, alarmst");
     Serial.println("                        пример: set city Petropavlovsk,KZ");
     Serial.println("  status                Wi-Fi, время, свежесть данных");
     Serial.println("  refresh               обновить погоду, курсы, крипту сейчас");
     Serial.println("  scan                  скан шины I2C");
     Serial.println("  reboot                перезагрузка");
+    Serial.println("  co2cal 420            калибровка CO₂: часы 3+ мин на свежем воздухе");
     Serial.println("  crash                 проверка отчёта о сбое: нарочно уронить прошивку");
 }
 
@@ -89,7 +92,7 @@ static void execute(String line) {
         if (settings::set(name, value)) {
             Serial.printf("Сохранено: %s\n", name.c_str());
         } else {
-            Serial.println("Не знаю такой настройки. Есть: ssid, pass, owm, city, cmc, tz, tg, chat, report, webpass, voice, vkey, vol, radio, wake, wakecut, night, nightbri, bri, leds, ledbri");
+            Serial.println("Не знаю такой настройки. Есть: ssid, pass, owm, city, cmc, tz, tg, chat, report, webpass, voice, vkey, vol, radio, wake, wakecut, night, nightbri, bri, leds, ledbri, co2asc, quiet, alarm, alarmdays, alarmst");
         }
     } else if (cmd == "status") {
         printStatus();
@@ -103,6 +106,14 @@ static void execute(String line) {
         Serial.flush();
         delay(200);
         ESP.restart();
+    } else if (cmd == "co2cal") {
+        const int ppm = rest.toInt();
+        if (ppm < 380 || ppm > 2000) {
+            Serial.println("Пример: co2cal 420 (часы 3+ минуты на улице или у открытого окна)");
+        } else {
+            sensor_task::requestCo2Calibration(static_cast<uint16_t>(ppm));
+            Serial.println("Калибрую CO₂, результат через пару секунд");
+        }
     } else if (cmd == "crash") {
         // Проверка crash_report: после перезагрузки в Telegram придёт
         // «перезагрузились после сбоя», задача loopTask.

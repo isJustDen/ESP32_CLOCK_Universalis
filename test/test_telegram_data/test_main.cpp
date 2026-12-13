@@ -100,6 +100,18 @@ static void test_local_addresses() {
     TEST_ASSERT_FALSE(isLocalIPv4(192, 169));
 }
 
+static void test_parse_duration() {
+    TEST_ASSERT_EQUAL_INT32(8 * 3600, parseDuration("8h"));
+    TEST_ASSERT_EQUAL_INT32(8 * 3600, parseDuration("8"));
+    TEST_ASSERT_EQUAL_INT32(30 * 60, parseDuration("30m"));
+    TEST_ASSERT_EQUAL_INT32(2 * 86400, parseDuration("2d"));
+    TEST_ASSERT_EQUAL_INT32(7 * 86400, parseDuration("30d"));  // не больше недели
+    TEST_ASSERT_EQUAL_INT32(0, parseDuration("off"));
+    TEST_ASSERT_EQUAL_INT32(-1, parseDuration("abc"));
+    TEST_ASSERT_EQUAL_INT32(-1, parseDuration("8x"));
+    TEST_ASSERT_EQUAL_INT32(-1, parseDuration(""));
+}
+
 static int runAll() {
     UNITY_BEGIN();
     RUN_TEST(test_parse_two_messages);
@@ -109,6 +121,7 @@ static int runAll() {
     RUN_TEST(test_command_of);
     RUN_TEST(test_photo_head_and_tail);
     RUN_TEST(test_local_addresses);
+    RUN_TEST(test_parse_duration);
     return UNITY_END();
 }
 

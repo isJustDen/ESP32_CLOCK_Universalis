@@ -4,18 +4,23 @@
 
 #include <Arduino.h>
 #include <HTTPClient.h>
+#include <Preferences.h>
 #include <NetworkClientSecure.h>
 #include <WiFi.h>
 #include <esp_heap_caps.h>
 #include <time.h>
 
 #include "core/alerts.h"
+#include "core/sensor_task.h"
 #include "core/settings.h"
 #include "core/state.h"
+#include "services/alarm_radio.h"
 #include "services/audio.h"
 #include "services/camera.h"
 #include "services/net_task.h"
 #include "services/report.h"
+#include "alarm_clock.h"
+#include "night.h"
 #include "telegram_data.h"
 
 namespace telegram_task {
@@ -31,6 +36,105 @@ static HTTPClient s_http;
 
 static int64_t s_lastUpdateId = 0;
 static int s_lastReportYday = -1;
+
+static bool alarm_clock_valid(const settings::Config& cfg) {
+    return alarm_clock::parse(cfg.alarm.c_str(), cfg.alarmDays.c_str()).enabled;
+}
+
+// --- «Не беспокоить» ----------------------------------------------------------------
+// /mute 8h глушит несрочные сообщения (CO₂, пыль, «включился», сводку) до
+// времени s_muteUntil. Срок хранится в NVS: перезагрузка его не сбрасывает.
+// Тихие часы (настройка quiet, «23-8») глушат несрочное каждую ночь.
+// Радиация, питание, сбой приходят всегда.
+static uint32_t s_muteUntil = 0;  // Unix-время, 0 — не заглушено
+
+static void saveMute() {
+    Preferences p;
+    if (p.begin("tg", false)) {
+        p.putUInt("mute", s_muteUntil);
+        p.end();
+    }
+}
+
+static void loadMute() {
+    Preferences p;
+    if (p.begin("tg", true)) {
+        s_muteUntil = p.getUInt("mute", 0);
+        p.end();
+    }
+}
+
+// true — несрочное сейчас не слать.
+static bool quietNow(const settings::Config& cfg) {
+    const time_t now = time(nullptr);
+    if (now < MIN_VALID_TIME) return false;
+    if (s_muteUntil != 0 && static_cast<uint32_t>(now) < s_muteUntil) return true;
+    struct tm t;
+    localtime_r(&now, &t);
+    return night::isNight(night::parse(cfg.quiet.c_str()),
+                          static_cast<uint16_t>(t.tm_hour * 60 + t.tm_min));
+}
+
+// /alarm — показать, /alarm 7:00 — поставить, /alarm off — выключить,
+// /alarm stop — заглушить звонящий.
+static void alarmCommand(const char* arg, char* reply, size_t size) {
+    if (strcmp(arg, "stop") == 0) {
+        alarm_radio::stop();
+        snprintf(reply, size, alarm_radio::ringing() ? "⏰ Выключаю будильник" : "Будильник сейчас не звонит");
+        return;
+    }
+    if (strcmp(arg, "off") == 0) {
+        settings::set("alarm", "");
+        snprintf(reply, size, "⏰ Будильник выключен");
+        return;
+    }
+    if (*arg != '\0') {
+        settings::set("alarm", arg);
+    }
+    const settings::Config cfg = settings::get();
+    if (cfg.alarm.length() == 0) {
+        snprintf(reply, size, "⏰ Будильник выключен. Поставить: /alarm 7:00 (дни — настройка alarmdays)");
+    } else {
+        snprintf(reply, size, "⏰ Будильник %s, дни %s, станция %s.%s Выключить: /alarm off",
+                 cfg.alarm.c_str(), cfg.alarmDays.length() ? cfg.alarmDays.c_str() : "каждый день",
+                 cfg.alarmStation.length() ? cfg.alarmStation.c_str() : "1",
+                 *arg != '\0' && !alarm_clock_valid(cfg) ? " ⚠️ Время не понял, нужно вида 7:00." : "");
+    }
+}
+
+static void muteCommand(const char* arg, char* reply, size_t size) {
+    const time_t now = time(nullptr);
+    if (*arg == '\0') {
+        if (s_muteUntil != 0 && now >= MIN_VALID_TIME && static_cast<uint32_t>(now) < s_muteUntil) {
+            snprintf(reply, size, "🔕 Тихо ещё %lu мин. Включить: /mute off",
+                     (unsigned long)((s_muteUntil - now) / 60));
+        } else {
+            snprintf(reply, size, "Не беспокоить: /mute 8h, /mute 30m, /mute off. "
+                                  "Радиация и питание приходят всегда.");
+        }
+        return;
+    }
+    const int32_t sec = telegram_data::parseDuration(arg);
+    if (sec < 0) {
+        snprintf(reply, size, "Не понял срок. Примеры: /mute 8h, /mute 30m, /mute 2d, /mute off");
+        return;
+    }
+    if (sec > 0 && now < MIN_VALID_TIME) {
+        snprintf(reply, size, "Время ещё не известно, /mute пока не работает");
+        return;
+    }
+    s_muteUntil = sec == 0 ? 0 : static_cast<uint32_t>(now) + sec;
+    saveMute();
+    if (sec == 0) {
+        snprintf(reply, size, "🔔 Сообщения снова приходят");
+    } else {
+        struct tm t;
+        const time_t until = s_muteUntil;
+        localtime_r(&until, &t);
+        snprintf(reply, size, "🔕 Тихо до %02d:%02d %02d.%02d. Радиация и питание — всё равно сразу.",
+                 t.tm_hour, t.tm_min, t.tm_mday, t.tm_mon + 1);
+    }
+}
 
 static String apiUrl(const String& token, const char* method) {
     return String("https://api.telegram.org/bot") + token + "/" + method;
@@ -193,6 +297,22 @@ static void handleCommand(const String& token, int64_t chatId, const char* text)
             return;  // фото и есть ответ
         }
         snprintf(reply, sizeof(reply), "%s", err);
+    } else if (strcmp(cmd, "alarm") == 0) {
+        alarmCommand(argOf(text), reply, sizeof(reply));
+    } else if (strcmp(cmd, "mute") == 0) {
+        muteCommand(argOf(text), reply, sizeof(reply));
+    } else if (strcmp(cmd, "calibrate") == 0) {
+        // Только по явному «/calibrate 420»: случайная калибровка в комнате
+        // сдвинула бы все показания CO₂.
+        const int ppm = atoi(argOf(text));
+        if (ppm < 380 || ppm > 2000) {
+            snprintf(reply, sizeof(reply),
+                     "Калибровка CO₂: вынести часы на улицу или к открытому окну на 5 минут, "
+                     "затем /calibrate 420. Ответ придёт через пару секунд.");
+        } else {
+            sensor_task::requestCo2Calibration(static_cast<uint16_t>(ppm));
+            snprintf(reply, sizeof(reply), "Калибрую CO₂ на %d ppm...", ppm);
+        }
     } else if (strcmp(cmd, "test") == 0) {
         alerts::post("🧪 Проверка тревог: если ты это читаешь, тревоги доходят");
         snprintf(reply, sizeof(reply), "Проверочная тревога поставлена в очередь");
@@ -209,6 +329,9 @@ static void handleCommand(const String& token, int64_t chatId, const char* text)
                  "/radio — радио: список, /radio 2, /radio next, /radio off\n"
                  "/vol — громкость 0..21, например /vol 12\n"
                  "/photo — снимок с камеры (если тумблер камеры включён)\n"
+                 "/alarm — будильник с радио: /alarm 7:00, /alarm off, /alarm stop\n"
+                 "/mute — не беспокоить: /mute 8h, /mute off\n"
+                 "/calibrate — калибровка CO₂ на свежем воздухе\n"
                  "/test — проверочная тревога\n\n"
                  "Тревоги (CO₂, пыль, радиация, питание) приходят сами.");
     }
@@ -265,6 +388,10 @@ static void maybeDailyReport(const settings::Config& cfg, int64_t chat) {
     if (t.tm_hour != hour || t.tm_yday == s_lastReportYday) {
         return;
     }
+    if (s_muteUntil != 0 && static_cast<uint32_t>(now) < s_muteUntil) {
+        s_lastReportYday = t.tm_yday;  // заглушено: сегодня сводку пропускаем
+        return;
+    }
     static char text[1200];
     report::full(state::get(), text, sizeof(text));
     if (sendText(cfg.tgToken, chat, text)) {
@@ -280,7 +407,9 @@ static void taskBody(void*) {
 
     static char pending[alerts::MAX_TEXT];
     bool hasPending = false;
+    bool pendingUrgent = true;
     bool announced = false;
+    loadMute();
 
     for (;;) {
         const settings::Config cfg = settings::get();
@@ -299,7 +428,12 @@ static void taskBody(void*) {
 
         // 1. Тревоги из очереди. Не отправилось — пробуем то же сообщение позже.
         if (chat != 0) {
-            while (hasPending || alerts::take(pending, sizeof(pending), 0)) {
+            while (hasPending || alerts::take(pending, sizeof(pending), 0, pendingUrgent)) {
+                if (!pendingUrgent && quietNow(cfg)) {
+                    Serial.println("Telegram: тихий режим, несрочное не отправлено");
+                    hasPending = false;
+                    continue;
+                }
                 hasPending = true;
                 if (!sendText(cfg.tgToken, chat, pending)) {
                     break;

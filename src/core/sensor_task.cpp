@@ -5,6 +5,7 @@
 #include <Arduino.h>
 
 #include "air_quality.h"
+#include "core/settings.h"
 #include "core/state.h"
 #include "drivers/i2c_bus.h"
 #include "drivers/radsens.h"
@@ -91,7 +92,7 @@ public:
     PowerWatch() {
         pinMode(pins::USB_DET, INPUT);
         usb_ = digitalRead(pins::USB_DET) == HIGH;
-        alerts::post("ℹ️ AegisDesk включился. Причина: %s", resetReasonText());
+        alerts::info("ℹ️ AegisDesk включился. Причина: %s", resetReasonText());
     }
 
     // Раз в секунду. Смена состояния должна продержаться 3 с (дребезг разъёма).
@@ -174,6 +175,38 @@ static bool baselineLoad(radiation::Baseline& b) {
     return true;
 }
 
+// --- Калибровка CO₂ по запросу (бот, веб, монитор порта) --------------------------
+static volatile uint16_t s_co2CalTarget = 0;  // 0 — запроса нет
+
+void requestCo2Calibration(uint16_t targetPpm) { s_co2CalTarget = targetPpm; }
+
+// Выполняется в задаче датчиков: SCD40 трогает только она.
+static void serviceCo2(bool present, uint32_t measuringMs, int& ascApplied) {
+    if (!present) {
+        ascApplied = -1;  // датчик перезапустится — настройку применим снова
+        s_co2CalTarget = 0;
+        return;
+    }
+    const int ascWanted = settings::get().co2Asc == "0" ? 0 : 1;
+    if (ascApplied != ascWanted && scd40::setAutoCalibration(ascWanted == 1)) {
+        ascApplied = ascWanted;
+    }
+    const uint16_t target = s_co2CalTarget;
+    if (target == 0) return;
+    s_co2CalTarget = 0;
+    if (measuringMs < 3UL * 60UL * 1000UL) {
+        alerts::post("CO₂: калибровка не сделана — датчик должен мерить 3 минуты на свежем "
+                     "воздухе, прошло %lu с. Повтори позже.", (unsigned long)(measuringMs / 1000));
+        return;
+    }
+    int corr = 0;
+    if (scd40::calibrate(target, corr)) {
+        alerts::post("✅ CO₂ откалиброван на %u ppm, поправка %+d ppm.", target, corr);
+    } else {
+        alerts::post("CO₂: датчик отказал в калибровке. Подожди 3 минуты и повтори.");
+    }
+}
+
 static void taskBody(void*) {
     // DS3231 ищем один раз: время нужно только при старте.
     const bool rtcOk = rtc_ds3231::begin();
@@ -200,6 +233,9 @@ static void taskBody(void*) {
     threshold_alert::Alert pmAlert(35.0f, 25.0f);
     PowerWatch power;
     uint32_t lastLogMs = millis();
+    int ascApplied = -1;
+    uint32_t scdSinceMs = millis();  // с какого момента SCD40 непрерывно мерит
+    bool scdWasPresent = false;
     bool baselineLoaded = false;
     uint32_t lastBaselineSaveMs = millis();
 
@@ -231,6 +267,9 @@ static void taskBody(void*) {
 
         if (radSlot.present && radsens::read(rad)) radSlot.lastDataMs = now;
         if (stale(radSlot, now)) rad = radsens::Data{};
+        if (scdSlot.present && !scdWasPresent) scdSinceMs = now;
+        scdWasPresent = scdSlot.present;
+        serviceCo2(scdSlot.present, now - scdSinceMs, ascApplied);
         }  // замок шины снят
 
         // --- Радиация: тревога и собственный фон ---
@@ -267,16 +306,16 @@ static void taskBody(void*) {
 
         const threshold_alert::Event co2Ev = co2Alert.update(now, air.co2Ppm);
         if (co2Ev == threshold_alert::Event::Started) {
-            alerts::post("⚠️ CO₂ %.0f ppm уже 5 минут. Проветрить.", air.co2Ppm);
+            alerts::info("⚠️ CO₂ %.0f ppm уже 5 минут. Проветрить.", air.co2Ppm);
         } else if (co2Ev == threshold_alert::Event::Cleared) {
-            alerts::post("✅ CO₂ в норме: %.0f ppm", air.co2Ppm);
+            alerts::info("✅ CO₂ в норме: %.0f ppm", air.co2Ppm);
         }
         const threshold_alert::Event pmEv = pmAlert.update(now, air.pm25);
         if (pmEv == threshold_alert::Event::Started) {
-            alerts::post("⚠️ Пыль PM2.5 %.0f мкг/м³ уже 5 минут. Закрыть окно, включить очиститель.",
+            alerts::info("⚠️ Пыль PM2.5 %.0f мкг/м³ уже 5 минут. Закрыть окно, включить очиститель.",
                          air.pm25);
         } else if (pmEv == threshold_alert::Event::Cleared) {
-            alerts::post("✅ Пыль в норме: PM2.5 %.0f мкг/м³", air.pm25);
+            alerts::info("✅ Пыль в норме: PM2.5 %.0f мкг/м³", air.pm25);
         }
         power.update(now);
 

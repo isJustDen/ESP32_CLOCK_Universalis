@@ -52,6 +52,7 @@
 #include "services/cam_stream.h"
 #include "core/crash_report.h"
 #include "services/camera.h"
+#include "services/alarm_radio.h"
 #include "services/history_log.h"
 #include "services/led_strip.h"
 #include "services/night_mode.h"
@@ -98,6 +99,7 @@ void setup() {
     cam_stream::start();
     history_log::start();  // история за неделю для графиков
     led_strip::start();    // лента: цвет воздуха, мигает при радиации
+    alarm_radio::start();  // будильник с радио
 
     if (!display::begin()) {
         Serial.println("Дисплей не запустился, интерфейс не стартует");

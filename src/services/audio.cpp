@@ -26,7 +26,7 @@ namespace ex = pins::expander;
 using state::SoundMode;
 
 // --- Команды из других задач ------------------------------------------------------------
-enum class CmdType : uint8_t { Play, Stop, Next, Volume, Listen, Answer, AnswerDone };
+enum class CmdType : uint8_t { Play, Stop, Next, Volume, VolumeTemp, Listen, Answer, AnswerDone };
 
 struct Cmd {
     CmdType type;
@@ -53,6 +53,7 @@ void radioPlay(int index) { send(CmdType::Play, index); }
 void radioStop() { send(CmdType::Stop); }
 void radioNext(int dir) { send(CmdType::Next, dir); }
 void setVolume(int volume) { send(CmdType::Volume, volume); }
+void setVolumeTemporary(int volume) { send(CmdType::VolumeTemp, volume); }
 void listen() { send(CmdType::Listen); }
 void playAnswer(const char* url) { send(CmdType::Answer, 0, url); }
 void answerDone() { send(CmdType::AnswerDone); }
@@ -411,6 +412,9 @@ static void handle(const Cmd& c) {
         case CmdType::Volume:
             applyVolume(c.value);
             settings::set("vol", String(state::get().volume));
+            break;
+        case CmdType::VolumeTemp:  // будильник: плавный рост, в настройки не пишем
+            applyVolume(c.value);
             break;
         case CmdType::Listen:
             startListening();

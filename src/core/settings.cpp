@@ -48,6 +48,11 @@ static const Field FIELDS[] = {
     {"bri", &Config::bri, false},
     {"leds", &Config::leds, false},
     {"ledbri", &Config::ledBri, false},
+    {"co2asc", &Config::co2Asc, false},
+    {"quiet", &Config::quiet, false},
+    {"alarm", &Config::alarm, false},
+    {"alarmdays", &Config::alarmDays, false},
+    {"alarmst", &Config::alarmStation, false},
 };
 
 static Config s_config;

@@ -66,4 +66,8 @@ const char* photoTail();
 // Нужны только первые два числа адреса.
 bool isLocalIPv4(uint8_t a, uint8_t b);
 
+// Срок для /mute: «8h», «30m», «2d», «8» (часы), «off»/«0» -> 0.
+// Секунды, -1 — не понял. Не больше 7 суток.
+int32_t parseDuration(const char* text);
+
 }  // namespace telegram_data

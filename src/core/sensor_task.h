@@ -30,9 +30,15 @@
 // =============================================================================
 #pragma once
 
+#include <stdint.h>
+
 namespace sensor_task {
 
 // Запустить задачу. Вызвать после i2c_bus::begin() и state::begin().
 void start();
+
+// Попросить ручную калибровку CO₂ «сейчас targetPpm» (обычно 420 — улица).
+// Выполнит задача датчиков в своём цикле, результат — в Telegram и лог.
+void requestCo2Calibration(uint16_t targetPpm);
 
 }  // namespace sensor_task

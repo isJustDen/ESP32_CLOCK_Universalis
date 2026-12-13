@@ -17,6 +17,7 @@ struct KnownDevice {
 };
 
 static constexpr KnownDevice KNOWN_DEVICES[] = {
+    {0x20, "PCF8574, энкодер и тумблеры"},
     {0x30, "Камера OV2640 (SCCB)"},
     {0x3C, "Камера OV3660/OV5640 (SCCB)"},
     {0x36, "MAX17048, заряд аккумулятора (этап резерва)"},

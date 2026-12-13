@@ -6,7 +6,7 @@
 
 ## Сборка
 
-VS Code + PlatformIO. Открыть корень репозитория, нажать Build. Подробности первой прошивки: [docs/stage1_board_check.md](docs/stage1_board_check.md).
+VS Code + PlatformIO. Открыть корень репозитория, нажать Build. Прошивка через USB-C с CH343, лог Serial через USB-C «OTG» (GPIO43 занят дисплеем). Подробности первой прошивки: [docs/stage1_board_check.md](docs/stage1_board_check.md).
 
 ## Структура
 
@@ -36,4 +36,5 @@ legacy/v1/            код v1 без изменений, удалим посл
 ## Документы
 
 - ТЗ и архитектура: https://claude.ai/artifact/3G7Qx84cbAyM7MiKL3dN2P
+- Принципиальная схема (ред. A): https://claude.ai/artifact/KvzhXGkSHZHD6mt1P697k1
 - Совместимость с v1: [docs/v1_compatibility.md](docs/v1_compatibility.md)

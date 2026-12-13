@@ -1,0 +1,97 @@
+// =============================================================================
+//  Тесты разбора Telegram Bot API (lib/aegis_logic/telegram_data)
+// =============================================================================
+//  Запуск на компьютере:  pio test -e native -f test_telegram_data
+//  Запуск на плате:       pio test -e aegisdesk -f test_telegram_data
+// =============================================================================
+
+#include <string.h>
+#include <unity.h>
+
+#include "telegram_data.h"
+
+using namespace telegram_data;
+
+void setUp() {}
+void tearDown() {}
+
+static void test_parse_two_messages() {
+    static const char json[] =
+        R"({"ok":true,"result":[)"
+        R"({"update_id":100,"message":{"message_id":1,"from":{"id":42,"first_name":"Den"},)"
+        R"("chat":{"id":42,"type":"private"},"date":1,"text":"/status"}},)"
+        R"({"update_id":101,"message":{"message_id":2,"from":{"id":7,"first_name":"Чужой"},)"
+        R"("chat":{"id":-1001234567890,"type":"group"},"date":2,"text":"привет"}}]})";
+    Message m[MAX_MESSAGES];
+    int64_t last = 0;
+    TEST_ASSERT_EQUAL(2, parseUpdates(json, strlen(json), m, last));
+    TEST_ASSERT_TRUE(last == 101);
+    TEST_ASSERT_TRUE(m[0].chatId == 42);
+    TEST_ASSERT_EQUAL_STRING("/status", m[0].text);
+    TEST_ASSERT_EQUAL_STRING("Den", m[0].fromName);
+    TEST_ASSERT_TRUE(m[1].chatId == -1001234567890LL);  // больше 2^31
+    TEST_ASSERT_EQUAL_STRING("привет", m[1].text);
+}
+
+static void test_non_text_counted_in_offset() {
+    // Стикер: текста нет, но update_id учитываем, чтобы не получать его снова.
+    static const char json[] =
+        R"({"ok":true,"result":[{"update_id":555,"message":{"chat":{"id":1},"sticker":{}}}]})";
+    Message m[MAX_MESSAGES];
+    int64_t last = 0;
+    TEST_ASSERT_EQUAL(0, parseUpdates(json, strlen(json), m, last));
+    TEST_ASSERT_TRUE(last == 555);
+}
+
+static void test_empty_and_error() {
+    Message m[MAX_MESSAGES];
+    int64_t last = 9;
+    static const char empty[] = R"({"ok":true,"result":[]})";
+    TEST_ASSERT_EQUAL(0, parseUpdates(empty, strlen(empty), m, last));
+    TEST_ASSERT_TRUE(last == 9);
+    static const char err[] = R"({"ok":false,"error_code":401,"description":"Unauthorized"})";
+    TEST_ASSERT_EQUAL(-1, parseUpdates(err, strlen(err), m, last));
+}
+
+static void test_build_send_message_escapes() {
+    char buf[256];
+    const size_t n = buildSendMessage(42, "CO\xE2\x82\x82 1350 \"плохо\"\nпроветри", buf, sizeof(buf));
+    TEST_ASSERT_TRUE(n > 0);
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\"chat_id\":42"));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\\\"плохо\\\"\\nпроветри"));
+    char tiny[10];
+    TEST_ASSERT_EQUAL(0, buildSendMessage(42, "длинный текст", tiny, sizeof(tiny)));
+}
+
+static void test_command_of() {
+    char cmd[16];
+    commandOf("/status", cmd, sizeof(cmd));
+    TEST_ASSERT_EQUAL_STRING("status", cmd);
+    commandOf("/Air@AegisDeskBot extra", cmd, sizeof(cmd));
+    TEST_ASSERT_EQUAL_STRING("air", cmd);
+    commandOf("привет", cmd, sizeof(cmd));
+    TEST_ASSERT_EQUAL_STRING("", cmd);
+}
+
+static int runAll() {
+    UNITY_BEGIN();
+    RUN_TEST(test_parse_two_messages);
+    RUN_TEST(test_non_text_counted_in_offset);
+    RUN_TEST(test_empty_and_error);
+    RUN_TEST(test_build_send_message_escapes);
+    RUN_TEST(test_command_of);
+    return UNITY_END();
+}
+
+#ifdef ARDUINO
+#include <Arduino.h>
+void setup() {
+    delay(2000);
+    runAll();
+}
+void loop() {}
+#else
+int main() {
+    return runAll();
+}
+#endif

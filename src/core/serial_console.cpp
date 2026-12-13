@@ -17,7 +17,8 @@ static String s_line;  // набираемая строка
 static void printHelp() {
     Serial.println("Команды:");
     Serial.println("  show                  настройки (ключи скрыты)");
-    Serial.println("  set <имя> <значение>  ssid, pass, owm, city, cmc, tz");
+    Serial.println("  set <имя> <значение>  ssid, pass, owm, city, cmc, tz,");
+    Serial.println("                        tg, chat, report, webpass");
     Serial.println("                        пример: set city Petropavlovsk,KZ");
     Serial.println("  status                Wi-Fi, время, свежесть данных");
     Serial.println("  refresh               обновить погоду, курсы, крипту сейчас");
@@ -87,7 +88,7 @@ static void execute(String line) {
         if (settings::set(name, value)) {
             Serial.printf("Сохранено: %s\n", name.c_str());
         } else {
-            Serial.println("Не знаю такой настройки. Есть: ssid, pass, owm, city, cmc, tz");
+            Serial.println("Не знаю такой настройки. Есть: ssid, pass, owm, city, cmc, tz, tg, chat, report, webpass");
         }
     } else if (cmd == "status") {
         printStatus();

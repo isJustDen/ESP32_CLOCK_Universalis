@@ -13,6 +13,11 @@
 //         set city Petropavlovsk,KZ
 //         set cmc  ключ_CoinMarketCap
 //         set tz   <+05>-5
+//         set tg   токен_бота_от_BotFather
+//         set chat 123456789        (id твоего чата, бот подскажет)
+//         set report 9              (сводка в 9:00; пусто — не слать)
+//         set webpass пароль        (веб-страница настроек)
+//    3. На веб-странице http://aegisdesk.local (services/web_server.h).
 //    2. Файлом include/secrets.h (его нет в git): при первом запуске,
 //       когда NVS пустая, значения берутся оттуда. Подходит secrets.h из v1:
 //       скопируй legacy/v1/src/secrets.h в include/secrets.h.
@@ -46,6 +51,10 @@ struct Config {
     String city;       // для погоды: «Petropavlovsk,KZ» или «Петропавловск»
     String cmcKey;     // CoinMarketCap
     String tz;         // POSIX TZ
+    String tgToken;    // токен Telegram-бота от @BotFather
+    String tgChat;     // id чата, которому бот отвечает и шлёт тревоги
+    String report;     // час ежедневной сводки 0..23, пусто = не слать
+    String webPass;    // пароль веб-страницы настроек (логин admin)
 };
 
 // Прочитать настройки из NVS (при пустой NVS — из secrets.h, если он есть)
@@ -55,7 +64,8 @@ void begin();
 // Копия всех настроек.
 Config get();
 
-// Изменить одну настройку по короткому имени (ssid, pass, owm, city, cmc, tz)
+// Изменить одну настройку по короткому имени
+// (ssid, pass, owm, city, cmc, tz, tg, chat, report, webpass)
 // и сохранить в NVS. false — неизвестное имя.
 bool set(const String& name, const String& value);
 
@@ -65,5 +75,11 @@ uint32_t version();
 
 // Напечатать настройки в Serial; пароль и ключи — только первые символы.
 void printMasked();
+
+// Список настроек для веб-страницы: имя, секретная ли, текущее значение.
+int fieldCount();
+const char* fieldName(int i);
+bool fieldSecret(int i);
+String fieldValue(int i);
 
 }  // namespace settings

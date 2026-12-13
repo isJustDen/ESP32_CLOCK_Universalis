@@ -182,10 +182,50 @@ static bool fetchCrypto(const settings::Config& cfg) {
     return pricesOk;
 }
 
+// --- Точка доступа для первой настройки ------------------------------------------
+// Если Wi-Fi не задан, плата сама раздаёт сеть «AegisDesk-XXXX». Пароль
+// случайный при каждом включении и виден только на экране и в логе:
+// настроить плату может только тот, кто рядом с ней. Подключись к этой сети
+// с телефона и открой http://192.168.4.1 — там форма настроек.
+static bool s_apActive = false;
+
+static void startAp() {
+    if (s_apActive) {
+        return;
+    }
+    uint8_t mac[6];
+    WiFi.macAddress(mac);
+    char ssid[24];
+    char pass[12];
+    snprintf(ssid, sizeof(ssid), "AegisDesk-%02X%02X", mac[4], mac[5]);
+    snprintf(pass, sizeof(pass), "%08lu", (unsigned long)(esp_random() % 100000000UL));
+    WiFi.mode(WIFI_AP_STA);
+    WiFi.softAP(ssid, pass);
+    s_apActive = true;
+    state::modify([&](state::Snapshot& s) {
+        s.apActive = true;
+        snprintf(s.apSsid, sizeof(s.apSsid), "%s", ssid);
+        snprintf(s.apPass, sizeof(s.apPass), "%s", pass);
+    });
+    Serial.printf("Wi-Fi: сеть не задана. Точка доступа «%s», пароль %s, "
+                  "настройки на http://192.168.4.1\n", ssid, pass);
+}
+
+static void stopAp() {
+    if (!s_apActive) {
+        return;
+    }
+    WiFi.softAPdisconnect(true);
+    s_apActive = false;
+    state::modify([](state::Snapshot& s) { s.apActive = false; });
+    Serial.println("Wi-Fi: точка доступа для настройки выключена");
+}
+
 // --- Wi-Fi ---------------------------------------------------------------------
 static void startWifi(const settings::Config& cfg) {
     WiFi.disconnect();
     if (cfg.wifiSsid.length() == 0) {
+        startAp();
         return;
     }
     Serial.printf("Wi-Fi: подключаюсь к «%s»\n", cfg.wifiSsid.c_str());
@@ -254,6 +294,7 @@ static void taskBody(void*) {
 
         if (!wasConnected) {
             wasConnected = true;
+            stopAp();  // Wi-Fi работает — точка доступа для настройки больше не нужна
             Serial.printf("Wi-Fi: подключено, IP %s, сигнал %d дБм\n",
                           WiFi.localIP().toString().c_str(), WiFi.RSSI());
             if (!sntpStarted) {

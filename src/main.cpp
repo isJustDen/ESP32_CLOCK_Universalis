@@ -1,5 +1,5 @@
 // =============================================================================
-//  AegisDesk v2 — main.cpp (этап 3: датчики, органы управления, русский текст)
+//  AegisDesk v2 — main.cpp (этап 5: Telegram-бот, веб-настройки)
 // =============================================================================
 //  Что делает:
 //    1. Печатает отчёт о плате и проверяет PSRAM (этап 1).
@@ -10,6 +10,8 @@
 //         sensors — раз в секунду опрашивает датчики (ядро 0),
 //         input   — каждые 2 мс читает энкодер и тумблеры (ядро 0),
 //         net     — Wi-Fi, время из интернета, погода, курсы, крипта (ядро 0),
+//         telegram — тревоги, сводки, команды бота (ядро 0),
+//         web     — страницы состояния и настроек на плате (ядро 0),
 //         ui      — LVGL и экраны (ядро 1).
 //    5. В loop() принимает команды из монитора порта (help, set, status).
 //       Задачи обмениваются данными только через core/state.
@@ -23,15 +25,17 @@
 //  С чем связан:
 //    core/board_info, core/state, core/settings, core/serial_console,
 //    core/sensor_task, core/input_task, services/net_task,
+//    services/telegram_task, services/web_server, core/alerts,
 //    drivers/i2c_bus, drivers/display, ui/lvgl_port, ui/screens/test_screen.
 //
 //  Как проверить:
-//    docs/stage3_sensors.md, docs/stage4_network.md.
+//    docs/stage3_sensors.md, docs/stage4_network.md, docs/stage5_telegram_web.md.
 //    Перекалибровать тач: держать палец на экране во время цветных полос.
 // =============================================================================
 
 #include <Arduino.h>
 
+#include "core/alerts.h"
 #include "core/board_info.h"
 #include "core/input_task.h"
 #include "core/sensor_task.h"
@@ -41,6 +45,8 @@
 #include "drivers/display.h"
 #include "drivers/i2c_bus.h"
 #include "services/net_task.h"
+#include "services/telegram_task.h"
+#include "services/web_server.h"
 #include "ui/lvgl_port.h"
 #include "ui/screens/test_screen.h"
 
@@ -51,13 +57,14 @@ void setup() {
     delay(1500);
 
     Serial.println();
-    Serial.println("AegisDesk v2: этап 4 (сеть, погода, курсы, крипта)");
+    Serial.println("AegisDesk v2: этап 5 (Telegram-бот, веб-настройки)");
 
     board_info::printReport();
     board_info::testPsram();
 
     state::begin();
     settings::begin();  // Wi-Fi, ключи, часовой пояс из NVS
+    alerts::begin();    // очередь тревог для Telegram
 
     const bool i2cOk = i2c_bus::begin();
     if (i2cOk) {
@@ -70,6 +77,8 @@ void setup() {
     // Сеть не зависит от I2C. DS3231 к этому моменту уже прочитан
     // задачей датчиков или будет прочитан чуть позже — net_task это не мешает.
     net_task::start();
+    telegram_task::start();
+    web_server::start();
 
     if (!display::begin()) {
         Serial.println("Дисплей не запустился, интерфейс не стартует");

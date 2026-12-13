@@ -37,11 +37,17 @@ static constexpr time_t MIN_VALID_TIME = 1735689600;  // 2025-01-01 UTC
 // Строка состояния под часами: Wi-Fi, погода и итог по воздуху коротко.
 static void updateStatusLine() {
     const state::Snapshot s = state::get();
+    if (s.apActive) {
+        // Первая настройка: подключиться к сети платы и открыть страницу.
+        lv_label_set_text_fmt(s_status, "Настройка: Wi-Fi %s, пароль %s, http://192.168.4.1",
+                              s.apSsid, s.apPass);
+        return;
+    }
     char wifi[40];
     if (!s.wifiConfigured) {
         snprintf(wifi, sizeof(wifi), "Wi-Fi не настроен");
     } else if (s.wifiConnected) {
-        snprintf(wifi, sizeof(wifi), "Wi-Fi %d дБм", s.wifiRssi);
+        snprintf(wifi, sizeof(wifi), "%s", s.ip);  // адрес веб-страницы
     } else {
         snprintf(wifi, sizeof(wifi), "Нет Wi-Fi");
     }

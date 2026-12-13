@@ -33,6 +33,10 @@ static const Field FIELDS[] = {
     {"city", &Config::city, false},
     {"cmc", &Config::cmcKey, true},
     {"tz", &Config::tz, false},
+    {"tg", &Config::tgToken, true},
+    {"chat", &Config::tgChat, false},
+    {"report", &Config::report, false},
+    {"webpass", &Config::webPass, true},
 };
 
 static Config s_config;
@@ -122,16 +126,36 @@ void printMasked() {
     for (const Field& f : FIELDS) {
         const String& v = c.*(f.member);
         if (v.length() == 0) {
-            Serial.printf("  %-5s (не задано)\n", f.name);
-        } else if (f.secret && strcmp(f.name, "pass") == 0) {
-            Serial.printf("  %-5s *** (%u симв.)\n", f.name, v.length());  // пароль не показываем совсем
+            Serial.printf("  %-7s (не задано)\n", f.name);
+        } else if (f.secret && (strcmp(f.name, "pass") == 0 || strcmp(f.name, "webpass") == 0)) {
+            Serial.printf("  %-7s *** (%u симв.)\n", f.name, v.length());  // пароль не показываем совсем
         } else if (f.secret) {
             // Только 3 первых символа и длина: достаточно, чтобы узнать «свой» ключ.
-            Serial.printf("  %-5s %.3s*** (%u симв.)\n", f.name, v.c_str(), v.length());
+            Serial.printf("  %-7s %.3s*** (%u симв.)\n", f.name, v.c_str(), v.length());
         } else {
-            Serial.printf("  %-5s %s\n", f.name, v.c_str());
+            Serial.printf("  %-7s %s\n", f.name, v.c_str());
         }
     }
+}
+
+}  // namespace settings
+
+namespace settings {
+
+static constexpr int FIELD_COUNT = sizeof(FIELDS) / sizeof(FIELDS[0]);
+
+int fieldCount() { return FIELD_COUNT; }
+
+const char* fieldName(int i) { return (i >= 0 && i < FIELD_COUNT) ? FIELDS[i].name : ""; }
+
+bool fieldSecret(int i) { return i >= 0 && i < FIELD_COUNT && FIELDS[i].secret; }
+
+String fieldValue(int i) {
+    if (i < 0 || i >= FIELD_COUNT) {
+        return String();
+    }
+    const Config c = get();
+    return c.*(FIELDS[i].member);
 }
 
 }  // namespace settings

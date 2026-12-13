@@ -11,7 +11,11 @@
 #include "drivers/scd40.h"
 #include "drivers/sgp41.h"
 #include "drivers/sps30.h"
+#include "core/alerts.h"
+#include "pins.h"
 #include "radiation_alarm.h"
+#include "threshold_alert.h"
+#include <esp_system.h>
 
 namespace sensor_task {
 
@@ -73,6 +77,64 @@ static void printSummary(const state::Snapshot& s) {
                   s.airResult.advice);
 }
 
+// --- Питание -------------------------------------------------------------------
+// USB_DET (GPIO3) — делитель от VBUS: 1 = есть питание от USB.
+// Пока аккумулятора нет, при пропадании USB плата просто выключается,
+// и сообщение «питание пропало» отправить некому. Зато после включения
+// PowerWatch пишет причину перезапуска: «включение питания» = свет
+// выключали. С аккумулятором заработает и сообщение о пропадании.
+class PowerWatch {
+public:
+    PowerWatch() {
+        pinMode(pins::USB_DET, INPUT);
+        usb_ = digitalRead(pins::USB_DET) == HIGH;
+        alerts::post("ℹ️ AegisDesk включился. Причина: %s", resetReasonText());
+    }
+
+    // Раз в секунду. Смена состояния должна продержаться 3 с (дребезг разъёма).
+    void update(uint32_t now) {
+        const bool usb = digitalRead(pins::USB_DET) == HIGH;
+        if (usb == usb_) {
+            changingSince_ = 0;
+            return;
+        }
+        if (changingSince_ == 0) {
+            changingSince_ = now == 0 ? 1 : now;
+            return;
+        }
+        if (now - changingSince_ < 3000) {
+            return;
+        }
+        usb_ = usb;
+        changingSince_ = 0;
+        if (usb_) {
+            alerts::post("🔌 Питание от сети восстановлено");
+        } else {
+            alerts::post("🔋 Пропало питание от сети, работаю от аккумулятора");
+        }
+    }
+
+    bool usb() const { return usb_; }
+
+private:
+    static const char* resetReasonText() {
+        switch (esp_reset_reason()) {
+            case ESP_RST_POWERON:  return "включение питания (свет выключали или подключили USB)";
+            case ESP_RST_SW:       return "перезагрузка командой";
+            case ESP_RST_PANIC:    return "сбой программы (смотри лог)";
+            case ESP_RST_INT_WDT:
+            case ESP_RST_TASK_WDT:
+            case ESP_RST_WDT:      return "сторожевой таймер (программа зависла)";
+            case ESP_RST_BROWNOUT: return "просадка питания (слабый блок питания или кабель)";
+            case ESP_RST_EXT:      return "кнопка сброса";
+            default:               return "другая";
+        }
+    }
+
+    bool usb_ = true;
+    uint32_t changingSince_ = 0;
+};
+
 static void taskBody(void*) {
     // DS3231 ищем один раз: время нужно только при старте.
     const bool rtcOk = rtc_ds3231::begin();
@@ -93,6 +155,11 @@ static void taskBody(void*) {
 
     radiation::Alarm alarm;
     radiation::Baseline baseline;
+    // Тревоги по воздуху: выше порога 5 минут подряд, отбой ниже второго порога.
+    // CO₂ 1200/1000 ppm (ТЗ: выше 1200 — плохо), PM2.5 35/25 мкг/м³ (ВОЗ: 35 — плохо).
+    threshold_alert::Alert co2Alert(1200.0f, 1000.0f);
+    threshold_alert::Alert pmAlert(35.0f, 25.0f);
+    PowerWatch power;
     uint32_t lastLogMs = millis();
 
     TickType_t wake = xTaskGetTickCount();
@@ -129,10 +196,11 @@ static void taskBody(void*) {
         }
         const float threshold = alarm.threshold(baseline.value());
         if (ev == radiation::Event::AlarmStarted) {
-            Serial.printf("!!! РАДИАЦИЯ: тревога, %.1f мкР/ч выше порога %.1f уже 3 минуты\n",
+            alerts::post("☢️ РАДИАЦИЯ: %.1f мкР/ч, выше порога %.1f уже 3 минуты. "
+                         "Уйти из помещения, проверить источник.",
                           rad.dynamicUrh, threshold);
         } else if (ev == radiation::Event::AlarmCleared) {
-            Serial.printf("Радиация: норма восстановлена, %.1f мкР/ч\n", rad.dynamicUrh);
+            alerts::post("✅ Радиация: норма восстановлена, %.1f мкР/ч", rad.dynamicUrh);
         }
 
         // --- Оценка воздуха ---
@@ -144,6 +212,21 @@ static void taskBody(void*) {
         air.vocIndex = sgp.vocIndex;
         air.noxIndex = sgp.noxIndex;
         const air_quality::Result result = air_quality::evaluate(air);
+
+        const threshold_alert::Event co2Ev = co2Alert.update(now, air.co2Ppm);
+        if (co2Ev == threshold_alert::Event::Started) {
+            alerts::post("⚠️ CO₂ %.0f ppm уже 5 минут. Проветрить.", air.co2Ppm);
+        } else if (co2Ev == threshold_alert::Event::Cleared) {
+            alerts::post("✅ CO₂ в норме: %.0f ppm", air.co2Ppm);
+        }
+        const threshold_alert::Event pmEv = pmAlert.update(now, air.pm25);
+        if (pmEv == threshold_alert::Event::Started) {
+            alerts::post("⚠️ Пыль PM2.5 %.0f мкг/м³ уже 5 минут. Закрыть окно, включить очиститель.",
+                         air.pm25);
+        } else if (pmEv == threshold_alert::Event::Cleared) {
+            alerts::post("✅ Пыль в норме: PM2.5 %.0f мкг/м³", air.pm25);
+        }
+        power.update(now);
 
         state::modify([&](state::Snapshot& s) {
             s.air = air;
@@ -160,6 +243,7 @@ static void taskBody(void*) {
             s.hasSps30 = spsSlot.present;
             s.hasRadsens = radSlot.present;
             s.hasRtc = rtcOk;
+            s.usbPower = power.usb();
             s.rtcTimeValid = rtcValid;
         });
 

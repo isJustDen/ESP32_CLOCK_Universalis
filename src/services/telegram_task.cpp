@@ -1,0 +1,202 @@
+// telegram_task.cpp — описание модуля в telegram_task.h
+
+#include "telegram_task.h"
+
+#include <Arduino.h>
+#include <HTTPClient.h>
+#include <NetworkClientSecure.h>
+#include <WiFi.h>
+#include <time.h>
+
+#include "core/alerts.h"
+#include "core/settings.h"
+#include "core/state.h"
+#include "services/net_task.h"
+#include "services/report.h"
+#include "telegram_data.h"
+
+namespace telegram_task {
+
+static constexpr int POLL_TIMEOUT_S = 10;          // длинный опрос: сервер ждёт до 10 с
+static constexpr uint32_t ERROR_PAUSE_MS = 15000;  // пауза после ошибки сети
+static constexpr time_t MIN_VALID_TIME = 1735689600;
+
+// Одно TLS-соединение на всё время работы: повторное подключение
+// (рукопожатие TLS) — самая тяжёлая часть запроса.
+static NetworkClientSecure s_client;
+static HTTPClient s_http;
+
+static int64_t s_lastUpdateId = 0;
+static int s_lastReportYday = -1;
+
+static String apiUrl(const String& token, const char* method) {
+    return String("https://api.telegram.org/bot") + token + "/" + method;
+}
+
+// POST sendMessage. true — Telegram принял сообщение.
+static bool sendText(const String& token, int64_t chatId, const char* text) {
+    static char body[1400];
+    if (telegram_data::buildSendMessage(chatId, text, body, sizeof(body)) == 0) {
+        Serial.println("Telegram: сообщение слишком длинное");
+        return true;  // повторять бессмысленно
+    }
+    if (!s_http.begin(s_client, apiUrl(token, "sendMessage"))) {
+        return false;
+    }
+    s_http.addHeader("Content-Type", "application/json");
+    const int code = s_http.POST(reinterpret_cast<uint8_t*>(body), strlen(body));
+    if (code != HTTP_CODE_OK) {
+        // 401 — неверный токен, 400 «chat not found» — неверный chat или
+        // ты ещё не нажал «Start» в боте.
+        Serial.printf("Telegram: sendMessage HTTP %d %s\n", code,
+                      code > 0 ? s_http.getString().substring(0, 120).c_str() : "");
+    }
+    s_http.end();
+    return code == HTTP_CODE_OK;
+}
+
+static void handleCommand(const String& token, int64_t chatId, const char* text) {
+    char cmd[16];
+    telegram_data::commandOf(text, cmd, sizeof(cmd));
+    static char reply[1200];
+    const state::Snapshot s = state::get();
+
+    if (strcmp(cmd, "status") == 0) {
+        report::full(s, reply, sizeof(reply));
+    } else if (strcmp(cmd, "air") == 0) {
+        report::air(s, reply, sizeof(reply));
+    } else if (strcmp(cmd, "rad") == 0) {
+        report::radiation(s, reply, sizeof(reply));
+    } else if (strcmp(cmd, "weather") == 0) {
+        report::weather(s, reply, sizeof(reply));
+    } else if (strcmp(cmd, "markets") == 0) {
+        report::markets(s, reply, sizeof(reply));
+    } else if (strcmp(cmd, "refresh") == 0) {
+        net_task::requestRefresh();
+        snprintf(reply, sizeof(reply), "Обновляю погоду и рынки, через минуту /status");
+    } else if (strcmp(cmd, "test") == 0) {
+        alerts::post("🧪 Проверка тревог: если ты это читаешь, тревоги доходят");
+        snprintf(reply, sizeof(reply), "Проверочная тревога поставлена в очередь");
+    } else {
+        // /start, /help и всё непонятное — список команд.
+        snprintf(reply, sizeof(reply),
+                 "AegisDesk на связи. Команды:\n"
+                 "/status — полная сводка\n"
+                 "/air — воздух в комнате\n"
+                 "/rad — радиация\n"
+                 "/weather — погода\n"
+                 "/markets — крипта и курсы\n"
+                 "/refresh — обновить данные из интернета\n"
+                 "/test — проверочная тревога\n\n"
+                 "Тревоги (CO₂, пыль, радиация, питание) приходят сами.");
+    }
+    sendText(token, chatId, reply);
+}
+
+// Один длинный опрос. false — ошибка сети или токена.
+static bool pollUpdates(const String& token, int64_t allowedChat) {
+    // offset = последний обработанный + 1: Telegram удалит старые обновления.
+    const String url = apiUrl(token, "getUpdates") + "?timeout=" + POLL_TIMEOUT_S +
+                       "&offset=" + String((long long)(s_lastUpdateId + 1)) +
+                       "&allowed_updates=%5B%22message%22%5D";  // ["message"]
+    if (!s_http.begin(s_client, url)) {
+        return false;
+    }
+    const int code = s_http.GET();
+    if (code != HTTP_CODE_OK) {
+        Serial.printf("Telegram: getUpdates HTTP %d%s\n", code,
+                      code == 401 ? " (неверный токен: set tg ...)" : "");
+        s_http.end();
+        return false;
+    }
+    const String body = s_http.getString();
+    s_http.end();
+
+    static telegram_data::Message msgs[telegram_data::MAX_MESSAGES];
+    const int n = telegram_data::parseUpdates(body.c_str(), body.length(), msgs, s_lastUpdateId);
+    for (int i = 0; i < n; ++i) {
+        const telegram_data::Message& m = msgs[i];
+        if (allowedChat == 0 || m.chatId != allowedChat) {
+            // Чужой чат: молчим. В лог — чтобы при настройке узнать свой id.
+            Serial.printf("Telegram: сообщение от чата %lld (%s) — не мой чат. "
+                          "Если это ты: set chat %lld\n",
+                          (long long)m.chatId, m.fromName, (long long)m.chatId);
+            continue;
+        }
+        handleCommand(token, m.chatId, m.text);
+    }
+    return n >= 0;
+}
+
+// Ежедневная сводка в час, заданный настройкой report.
+static void maybeDailyReport(const settings::Config& cfg, int64_t chat) {
+    if (cfg.report.length() == 0) {
+        return;
+    }
+    const int hour = cfg.report.toInt();
+    const time_t now = time(nullptr);
+    if (now < MIN_VALID_TIME || hour < 0 || hour > 23) {
+        return;
+    }
+    struct tm t;
+    localtime_r(&now, &t);
+    if (t.tm_hour != hour || t.tm_yday == s_lastReportYday) {
+        return;
+    }
+    static char text[1200];
+    report::full(state::get(), text, sizeof(text));
+    if (sendText(cfg.tgToken, chat, text)) {
+        s_lastReportYday = t.tm_yday;
+    }
+}
+
+static void taskBody(void*) {
+    s_client.useBuiltinCACertBundle();
+    s_http.setReuse(true);  // держать соединение между запросами
+    s_http.setTimeout((POLL_TIMEOUT_S + 10) * 1000);
+    s_http.setConnectTimeout(10000);
+
+    static char pending[alerts::MAX_TEXT];
+    bool hasPending = false;
+    bool announced = false;
+
+    for (;;) {
+        const settings::Config cfg = settings::get();
+        const int64_t chat = cfg.tgChat.length() > 0 ? atoll(cfg.tgChat.c_str()) : 0;
+
+        if (cfg.tgToken.length() == 0 || WiFi.status() != WL_CONNECTED) {
+            vTaskDelay(pdMS_TO_TICKS(2000));
+            continue;
+        }
+        if (!announced) {
+            announced = true;
+            Serial.println(chat == 0
+                ? "Telegram: токен задан, чат нет. Напиши боту что-нибудь — id чата появится в логе"
+                : "Telegram: бот запущен");
+        }
+
+        // 1. Тревоги из очереди. Не отправилось — пробуем то же сообщение позже.
+        if (chat != 0) {
+            while (hasPending || alerts::take(pending, sizeof(pending), 0)) {
+                hasPending = true;
+                if (!sendText(cfg.tgToken, chat, pending)) {
+                    break;
+                }
+                hasPending = false;
+            }
+            maybeDailyReport(cfg, chat);
+        }
+
+        // 2. Входящие команды (ждём до 10 с).
+        if (!pollUpdates(cfg.tgToken, chat) || hasPending) {
+            vTaskDelay(pdMS_TO_TICKS(ERROR_PAUSE_MS));
+        }
+    }
+}
+
+void start() {
+    // Ядро 0, приоритет 1 (самый низкий из наших): бот подождёт.
+    xTaskCreatePinnedToCore(taskBody, "telegram", 12288, nullptr, 1, nullptr, 0);
+}
+
+}  // namespace telegram_task

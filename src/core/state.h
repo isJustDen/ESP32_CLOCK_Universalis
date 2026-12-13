@@ -64,12 +64,16 @@ struct Snapshot {
     uint32_t longPresses = 0;      // и долгих
     bool camSwitchOn = false;      // тумблер «камера»: true = разрешена
     bool micSwitchOn = false;      // тумблер «микрофон»: true = разрешён
+    bool usbPower = true;          // есть питание от USB (вход USB_DET)
 
     // --- Сеть (services/net_task) ---
     bool wifiConfigured = false;   // имя сети задано в настройках
     bool wifiConnected = false;
     int wifiRssi = 0;              // уровень сигнала, дБм (-50 отлично, -80 плохо)
     char ip[16] = "";
+    bool apActive = false;         // плата раздаёт свою сеть для первой настройки
+    char apSsid[24] = "";
+    char apPass[12] = "";
     bool timeSynced = false;       // время получено из интернета
     net_data::Weather weather;
     net_data::Currency currency;

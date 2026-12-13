@@ -1,5 +1,5 @@
 // =============================================================================
-//  AegisDesk v2 — main.cpp (этап 8: история, графики, ночной режим, обновление по Wi-Fi)
+//  AegisDesk v2 — main.cpp (этап 9: новый интерфейс, два языка, Wi‑Fi и время с экрана)
 // =============================================================================
 //  Что делает:
 //    1. Печатает отчёт о плате и проверяет PSRAM (этап 1).
@@ -29,7 +29,7 @@
 //    core/sensor_task, core/input_task, services/net_task,
 //    services/telegram_task, services/web_server, core/alerts,
 //    services/audio, services/voice,
-//    drivers/i2c_bus, drivers/display, ui/lvgl_port, ui/screens/test_screen.
+//    drivers/i2c_bus, drivers/display, ui/lvgl_port, ui/app (интерфейс).
 //
 //  Как проверить:
 //    docs/stage3_sensors.md, docs/stage4_network.md, docs/stage5_telegram_web.md,
@@ -61,7 +61,7 @@
 #include "services/voice.h"
 #include "services/web_server.h"
 #include "ui/lvgl_port.h"
-#include "ui/screens/test_screen.h"
+#include "ui/app.h"
 
 void setup() {
     Serial.begin(115200);
@@ -70,7 +70,7 @@ void setup() {
     delay(1500);
 
     Serial.println();
-    Serial.println("AegisDesk v2: этап 8 (история, ночной режим, обновление по Wi-Fi)");
+    Serial.println("AegisDesk v2: этап 9 (новый интерфейс, два языка)");
 
     board_info::printReport();
     board_info::testPsram();
@@ -108,7 +108,7 @@ void setup() {
     // Палец на экране во время цветных полос = просьба перекалибровать тач.
     display::setupTouch(display::isTouched());
 
-    lvgl_port::start(test_screen::build);
+    lvgl_port::start(app::build);
     night_mode::start();   // после дисплея: меняет яркость подсветки
 }
 

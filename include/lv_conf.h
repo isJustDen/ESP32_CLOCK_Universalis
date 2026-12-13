@@ -34,10 +34,10 @@
 #define LV_LOG_LEVEL LV_LOG_LEVEL_WARN
 #define LV_LOG_PRINTF 0
 
-// Счётчик кадров и загрузки CPU в углу экрана. Для отладки этапа 2;
-// потом выключим (0).
-#define LV_USE_SYSMON 1
-#define LV_USE_PERF_MONITOR 1
+// Счётчик кадров и загрузки CPU в углу экрана. Был нужен для отладки
+// этапа 2; в готовом интерфейсе выключен. Включить для отладки — 1.
+#define LV_USE_SYSMON 0
+#define LV_USE_PERF_MONITOR 0
 
 // Встроенные шрифты Montserrat. ВНИМАНИЕ: в них нет кириллицы.
 // Нужны как запасные и как источник значков LV_SYMBOL_...

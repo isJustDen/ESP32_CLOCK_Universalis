@@ -53,6 +53,7 @@ static const Field FIELDS[] = {
     {"alarm", &Config::alarm, false},
     {"alarmdays", &Config::alarmDays, false},
     {"alarmst", &Config::alarmStation, false},
+    {"lang", &Config::lang, false},
 };
 
 static Config s_config;

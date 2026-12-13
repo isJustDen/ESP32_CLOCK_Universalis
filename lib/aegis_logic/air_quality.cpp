@@ -101,4 +101,30 @@ const char* levelName(Level level) {
     }
 }
 
+const char* levelNameEn(Level level) {
+    switch (level) {
+        case Level::Good:     return "Good";
+        case Level::Moderate: return "Moderate";
+        case Level::Bad:      return "Poor";
+        case Level::Unknown:
+        default:              return "No data";
+    }
+}
+
+const char* adviceEn(const Result& r, const Thresholds& t) {
+    if (r.overall == Level::Good) return "Air is fine";
+    if (r.overall == Level::Unknown) return "Sensors are warming up";
+    switch (r.worst) {
+        case Param::Co2: return "Open a window";
+        case Param::Pm25: return "Close the window, turn on the purifier";
+        case Param::VocIndex: return "Ventilate, look for the source of the smell";
+        case Param::NoxIndex: return "Check the stove and the hood";
+        case Param::Temperature:
+            return r.worstValue > t.temperature.goodMax ? "Too hot: ventilate" : "Too cold: turn on heating";
+        case Param::Humidity:
+            return r.worstValue > t.humidity.goodMax ? "Too humid: ventilate" : "Too dry: turn on a humidifier";
+        default: return "";
+    }
+}
+
 }  // namespace air_quality

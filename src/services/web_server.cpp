@@ -10,6 +10,7 @@
 #include <WiFi.h>
 #include <math.h>
 
+#include "core/i18n.h"
 #include "core/settings.h"
 #include "core/state.h"
 #include "net_data.h"
@@ -21,6 +22,8 @@
 namespace web_server {
 
 static WebServer s_server(80);
+
+using i18n::t;
 
 // --- Помощники HTML -------------------------------------------------------------
 
@@ -46,27 +49,67 @@ static String num(float v, int decimals) {
     return isnan(v) ? String("—") : String(v, decimals);
 }
 
-// Общая шапка: тёмная тема, крупный шрифт для телефона.
+// Общая шапка: те же цвета, что на экране (ui/theme), карточки, меню
+// страниц и переключатель языка RU / EN. Язык перечитывается на каждый запрос.
 static String pageStart(const char* title, bool autoRefresh = false) {
-    String h = F("<!DOCTYPE html><html lang='ru'><head><meta charset='utf-8'>"
-                 "<meta name='viewport' content='width=device-width,initial-scale=1'>");
+    i18n::refresh();
+    String h = F("<!DOCTYPE html><html lang='");
+    h += i18n::en() ? "en" : "ru";
+    h += F("'><head><meta charset='utf-8'>"
+           "<meta name='viewport' content='width=device-width,initial-scale=1'>");
     if (autoRefresh) {
         h += F("<meta http-equiv='refresh' content='10'>");
     }
     h += "<title>";
     h += title;
     h += F("</title><style>"
-           "body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:0;padding:16px;max-width:640px}"
-           "h1{font-size:1.4em;margin:0 0 12px}h2{font-size:1.1em;margin:20px 0 6px;color:#9cf}"
-           "table{border-collapse:collapse;width:100%}td{padding:4px 6px;border-bottom:1px solid #333}"
-           "td:first-child{color:#aaa;width:45%}a{color:#9cf}"
-           "label{display:block;margin-top:12px;color:#aaa}"
-           "input{width:100%;box-sizing:border-box;padding:8px;font-size:1em;background:#222;color:#eee;border:1px solid #444;border-radius:6px}"
-           "button{margin-top:16px;padding:10px 20px;font-size:1em;border:0;border-radius:6px;background:#2a7;color:#fff}"
-           ".inline button{margin:4px 4px 0 0;padding:6px 12px}"
-           ".good{color:#4c4}.mod{color:#ec4}.bad{color:#e44}.muted{color:#888;font-size:.9em}"
-           "</style></head><body>");
+           ":root{--bg:#0E1116;--card:#1A2029;--hi:#242C38;--ac:#2EC4B6;--tx:#E8EDF2;--mu:#8A96A3}"
+           "body{font-family:system-ui,sans-serif;background:var(--bg);color:var(--tx);margin:0 auto;"
+           "padding:12px;max-width:680px}"
+           "nav{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:14px}"
+           "nav>b{color:var(--ac);font-size:1.15em;margin-right:auto}"
+           "nav a{color:var(--tx);text-decoration:none;background:var(--card);padding:7px 12px;"
+           "border-radius:10px;font-size:.9em}"
+           "nav form{margin:0}nav button{margin:0;padding:7px 10px;font-size:.85em;background:var(--hi);color:var(--tx)}"
+           "nav button.on{background:var(--ac);color:#06201D}"
+           "h1{font-size:1.35em;margin:4px 0 12px}"
+           "h2{font-size:.8em;margin:0 0 8px;color:var(--mu);font-weight:600;text-transform:uppercase;letter-spacing:.06em}"
+           ".card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:12px}"
+           "table{border-collapse:collapse;width:100%}td{padding:6px 4px;border-bottom:1px solid var(--hi)}"
+           "tr:last-child td{border:0}td:first-child{color:var(--mu);width:45%}a{color:var(--ac)}"
+           "label{display:block;margin-top:12px;color:var(--mu);font-size:.9em}"
+           "input{width:100%;box-sizing:border-box;padding:10px;font-size:1em;background:var(--bg);color:var(--tx);"
+           "border:1px solid var(--hi);border-radius:10px}input:focus{outline:0;border-color:var(--ac)}"
+           "button{margin-top:16px;padding:10px 20px;font-size:1em;border:0;border-radius:12px;"
+           "background:var(--ac);color:#06201D;font-weight:600;cursor:pointer}"
+           ".inline button{margin:4px 4px 0 0;padding:8px 12px;background:var(--hi);color:var(--tx);font-weight:400}"
+           ".big{font-size:1.3em;font-weight:600;margin:0 0 6px}"
+           ".good{color:#3DDC84}.mod{color:#FFB020}.bad{color:#FF4D4F}.muted{color:var(--mu);font-size:.9em}"
+           "</style></head><body><nav><b>AegisDesk</b>");
+    h += "<a href='/'>";
+    h += t("Главная", "Home");
+    h += "</a><a href='/history'>";
+    h += t("Графики", "Charts");
+    h += "</a><a href='/settings'>";
+    h += t("Настройки", "Settings");
+    h += F("</a><form method='post' action='/lang'><button name='l' value='ru'");
+    h += i18n::en() ? "" : " class='on'";
+    h += F(">RU</button> <button name='l' value='en'");
+    h += i18n::en() ? " class='on'" : "";
+    h += F(">EN</button></form></nav>");
     return h;
+}
+
+// Начало и конец карточки с заголовком.
+static void cardStart(String& h, const char* title) {
+    h += "<div class='card'><h2>";
+    h += title;
+    h += "</h2>";
+}
+static void cardEnd(String& h) { h += "</div>"; }
+
+static const char* levelText(air_quality::Level l) {
+    return i18n::en() ? air_quality::levelNameEn(l) : air_quality::levelName(l);
 }
 
 static const char* levelClass(air_quality::Level l) {
@@ -97,10 +140,12 @@ static bool authorized() {
     }
     const String pass = settings::get().webPass;
     if (pass.length() == 0) {
-        String h = pageStart("Настройки закрыты");
-        h += F("<h1>Настройки закрыты</h1><p>Пароль страницы не задан. В мониторе порта "
-               "набери <b>set webpass твой_пароль</b>, затем войди с логином <b>admin</b>.</p>"
-               "<p><a href='/'>← Назад</a></p></body></html>");
+        String h = pageStart(t("Настройки закрыты", "Settings locked"));
+        h += t("<h1>Настройки закрыты</h1><div class='card'>Пароль страницы не задан. В мониторе порта "
+               "набери <b>set webpass твой_пароль</b>, затем войди с логином <b>admin</b>.</div>",
+               "<h1>Settings locked</h1><div class='card'>No page password yet. In the serial monitor "
+               "type <b>set webpass your_password</b>, then log in as <b>admin</b>.</div>");
+        h += F("</body></html>");
         s_server.send(403, "text/html; charset=utf-8", h);
         return false;
     }
@@ -134,7 +179,8 @@ static bool sameOrigin() {
 static bool authorizedPost() {
     if (!sameOrigin()) {
         Serial.println("Веб: отклонён запрос с чужого сайта");
-        s_server.send(403, "text/plain; charset=utf-8", "Запрос с чужого сайта отклонён");
+        s_server.send(403, "text/plain; charset=utf-8",
+                      t("Запрос с чужого сайта отклонён", "Request from another site rejected"));
         return false;
     }
     return authorized();
@@ -145,43 +191,53 @@ static bool authorizedPost() {
 static void handleRoot() {
     const state::Snapshot s = state::get();
     String h = pageStart("AegisDesk", true);
-    h += F("<h1>AegisDesk</h1>");
 
-    h += F("<h2>Воздух</h2><p class='");
+    cardStart(h, t("Воздух", "Air"));
+    h += F("<p class='big ");
     h += levelClass(s.airResult.overall);
-    h += "'><b>";
-    h += air_quality::levelName(s.airResult.overall);
-    h += "</b>. ";
-    h += s.airResult.advice;
+    h += "'>";
+    h += levelText(s.airResult.overall);
+    h += "</p><p>";
+    h += i18n::en() ? air_quality::adviceEn(s.airResult) : s.airResult.advice;
     h += F("</p><table>");
     row(h, "CO₂, ppm", num(s.air.co2Ppm, 0));
-    row(h, "PM2.5, мкг/м³", num(s.air.pm25, 1));
-    row(h, "Температура, °C", num(s.air.temperatureC, 1));
-    row(h, "Влажность, %", num(s.air.humidityPct, 0));
+    row(h, t("PM2.5, мкг/м³", "PM2.5, µg/m³"), num(s.air.pm25, 1));
+    row(h, t("Температура, °C", "Temperature, °C"), num(s.air.temperatureC, 1));
+    row(h, t("Влажность, %", "Humidity, %"), num(s.air.humidityPct, 0));
     row(h, "VOC / NOx", num(s.air.vocIndex, 0) + " / " + num(s.air.noxIndex, 0));
     h += F("</table>");
+    cardEnd(h);
 
-    h += F("<h2>Радиация</h2><table>");
-    row(h, "Сейчас, мкР/ч", (s.radAlarm ? String("<b class='bad'>ТРЕВОГА</b> ") : String()) +
-                                 num(s.radDynamic, 1));
-    row(h, "Свой фон / порог", num(s.radBaseline, 1) + " / " + num(s.radThreshold, 1));
+    cardStart(h, t("Радиация", "Radiation"));
+    h += F("<table>");
+    row(h, t("Сейчас, мкР/ч", "Now, µR/h"),
+        (s.radAlarm ? String("<b class='bad'>") + t("ТРЕВОГА", "ALARM") + "</b> " : String()) +
+            num(s.radDynamic, 1));
+    row(h, t("Свой фон / порог", "Background / threshold"),
+        num(s.radBaseline, 1) + " / " + num(s.radThreshold, 1));
     h += F("</table>");
+    cardEnd(h);
 
     if (s.weather.valid) {
-        h += F("<h2>Погода</h2><table>");
+        cardStart(h, t("Погода", "Weather"));
+        h += F("<table>");
         row(h, esc(s.weather.city).c_str(),
             String(s.weather.tempC, 0) + " °C, " + esc(s.weather.description));
-        row(h, "Ветер", num(s.weather.windMs, 1) + " м/с " +
-                            net_data::windDirection(s.weather.windDeg));
+        row(h, t("Ветер", "Wind"), num(s.weather.windMs, 1) + t(" м/с ", " m/s ") +
+                                       (i18n::en() ? "" : net_data::windDirection(s.weather.windDeg)));
         h += F("</table>");
+        cardEnd(h);
     }
 
     if (s.crypto.valid || s.currency.valid) {
-        h += F("<h2>Рынки</h2><table>");
+        cardStart(h, t("Рынки", "Markets"));
+        h += F("<table>");
         for (const net_data::Coin& c : s.crypto.coins) {
             if (!isnan(c.priceUsd)) {
-                row(h, c.symbol, "$" + String(c.priceUsd, c.priceUsd < 10 ? 4 : 0) + " (" +
-                                     num(c.change24hPct, 1) + "%)");
+                const float ch = c.change24hPct;
+                row(h, c.symbol, "$" + String(c.priceUsd, c.priceUsd < 10 ? 4 : 0) + " <span class='" +
+                                     (isnan(ch) ? "muted" : ch >= 0 ? "good" : "bad") + "'>" +
+                                     num(ch, 1) + "%</span>");
             }
         }
         if (s.currency.valid) {
@@ -190,13 +246,15 @@ static void handleRoot() {
                                             num(s.currency.rubKzt, 2));
         }
         h += F("</table>");
+        cardEnd(h);
     }
 
     // Радио: кнопки-формы POST /radio, нужен пароль страницы
     // (иначе чужое устройство или сайт мог бы включить музыку ночью).
-    h += F("<h2>Радио</h2><form method='post' action='/radio' class='inline'>");
+    cardStart(h, t("Радио", "Radio"));
+    h += F("<form method='post' action='/radio' class='inline'>");
     if (s.radioIndex >= 0) {
-        h += "Играет: <b>";
+        h += t("Играет: <b>", "Playing: <b>");
         h += esc(s.radioName);
         h += "</b>";
         if (s.streamTitle[0]) {
@@ -214,74 +272,112 @@ static void handleRoot() {
         h += esc(name);
         h += "</button> ";
     }
-    h += F("<br><button name='off' value='1'>Выключить</button> Громкость ");
+    h += "<br><button name='off' value='1'>";
+    h += t("Выключить", "Stop");
+    h += "</button> ";
+    h += t("Громкость ", "Volume ");
     h += s.volume;
-    h += F(": <button name='vol' value='-2'>тише</button> <button name='vol' value='2'>громче</button>"
-           "</form>");
+    h += ": <button name='vol' value='-2'>";
+    h += t("тише", "quieter");
+    h += "</button> <button name='vol' value='2'>";
+    h += t("громче", "louder");
+    h += "</button></form>";
+    cardEnd(h);
     // Последнюю голосовую фразу здесь не показываем: страница открыта без пароля,
     // а это то, что сказали в комнате.
 
     // Камера: ссылка на порт 81 (там свои проверки: только своя сеть и пароль).
-    h += F("<h2>Камера</h2><p>");
+    cardStart(h, t("Камера", "Camera"));
     if (s.camSwitchOn && s.wifiConnected) {
         h += "<a href='http://";
         h += s.ip;
         h += ":";
         h += cam_stream::PORT;
-        h += F("/'>Смотреть видео</a> (только из домашней сети или VPN, логин admin)");
+        h += "/'>";
+        h += t("Смотреть видео</a> (только из домашней сети или VPN, логин admin)",
+               "Watch video</a> (home network or VPN only, login admin)");
     } else {
-        h += F("Выключена тумблером");
+        h += t("Выключена тумблером", "Switched off");
     }
-    h += "</p>";
+    cardEnd(h);
 
-    h += F("<h2>Устройство</h2><table>");
-    row(h, "Wi-Fi", s.wifiConnected ? String(s.wifiRssi) + " дБм, " + s.ip : String("нет"));
-    row(h, "Питание", s.usbPower ? "USB" : "аккумулятор");
-    row(h, "Работает", String(millis() / 3600000UL) + " ч " + String(millis() / 60000UL % 60) + " мин");
-    row(h, "Память SRAM / PSRAM, КБ",
+    cardStart(h, t("Устройство", "Device"));
+    h += F("<table>");
+    row(h, "Wi-Fi", s.wifiConnected ? String(s.wifiRssi) + t(" дБм, ", " dBm, ") + s.ip
+                                    : String(t("нет", "none")));
+    row(h, t("Питание", "Power"), s.usbPower ? "USB" : t("аккумулятор", "battery"));
+    row(h, t("Работает", "Uptime"), String(millis() / 3600000UL) + t(" ч ", " h ") +
+                                        String(millis() / 60000UL % 60) + t(" мин", " min"));
+    row(h, t("Память SRAM / PSRAM, КБ", "Memory SRAM / PSRAM, KB"),
         String(ESP.getFreeHeap() / 1024) + " / " + String(ESP.getFreePsram() / 1024));
-    h += F("</table><p><a href='/settings'>Настройки →</a> &nbsp; <a href='/wake'>Слово-активатор</a> &nbsp; "
-           "<a href='/history'>Графики</a> &nbsp; "
-           "<a href='/update'>Обновить прошивку</a> &nbsp; "
-           "<a href='/api/state'>JSON</a></p></body></html>");
+    h += F("</table>");
+    cardEnd(h);
+    h += "<p class='muted'><a href='/wake'>";
+    h += t("Слово-активатор", "Wake word");
+    h += "</a> &nbsp; <a href='/update'>";
+    h += t("Обновить прошивку", "Firmware update");
+    h += F("</a> &nbsp; <a href='/api/state'>JSON</a></p></body></html>");
     s_server.send(200, "text/html; charset=utf-8", h);
 }
 
-// Подписи полей формы. Порядок — как в core/settings.
+// Подписи полей формы на двух языках. Порядок — как в core/settings.
+// Новая настройка: строка в core/settings и строка здесь.
+struct FieldLabel {
+    const char* name;
+    const char* ru;
+    const char* en;
+};
+static const FieldLabel FIELD_LABELS[] = {
+    {"ssid", "Имя сети Wi-Fi (2,4 ГГц)", "Wi-Fi network name (2.4 GHz)"},
+    {"pass", "Пароль Wi-Fi", "Wi-Fi password"},
+    {"owm", "Ключ OpenWeatherMap", "OpenWeatherMap key"},
+    {"city", "Город для погоды (Petropavlovsk,KZ)", "Weather city (Petropavlovsk,KZ)"},
+    {"cmc", "Ключ CoinMarketCap", "CoinMarketCap key"},
+    {"tz", "Часовой пояс POSIX (UTC+5 = &lt;+05&gt;-5)", "POSIX time zone (UTC+5 = &lt;+05&gt;-5)"},
+    {"tg", "Токен Telegram-бота (от @BotFather)", "Telegram bot token (from @BotFather)"},
+    {"chat", "ID чата Telegram", "Telegram chat ID"},
+    {"report", "Ежедневная сводка, час 0–23 (пусто — нет)", "Daily report hour 0–23 (empty = none)"},
+    {"webpass", "Пароль этой страницы (логин admin)", "This page's password (login admin)"},
+    {"voice", "Сервер голоса (http://192.168.1.10:8765)", "Voice server (http://192.168.1.10:8765)"},
+    {"vkey", "Ключ сервера голоса (как AEGIS_KEY на сервере)", "Voice server key (same as AEGIS_KEY)"},
+    {"vol", "Громкость 0–21", "Volume 0–21"},
+    {"radio", "Свои станции: Имя|адрес;Имя|адрес (пусто — встроенные)",
+     "Own stations: Name|url;Name|url (empty = built-in)"},
+    {"wake", "Слово-активатор: 0 — выключен, пусто — включён (модель — на странице /wake)",
+     "Wake word: 0 = off, empty = on (model on the /wake page)"},
+    {"wakecut", "Порог своего слова 0.5–0.99: срабатывает от чужих слов — выше, не слышит — ниже (пусто = 0.90)",
+     "Own wake word threshold 0.5–0.99: false triggers = higher, misses = lower (empty = 0.90)"},
+    {"night", "Ночной режим: часы ночи, например 23-7 (пусто — выключен)",
+     "Night mode hours, e.g. 23-7 (empty = off)"},
+    {"nightbri", "Яркость экрана ночью 1–255 (пусто = 8)", "Night screen brightness 1–255 (empty = 8)"},
+    {"bri", "Яркость экрана днём 1–255 (пусто = 200)", "Day screen brightness 1–255 (empty = 200)"},
+    {"leds", "Адресная лента: число светодиодов до 60 (пусто — выключена)",
+     "LED strip: number of LEDs up to 60 (empty = off)"},
+    {"ledbri", "Яркость ленты 1–255 (пусто = 64)", "LED strip brightness 1–255 (empty = 64)"},
+    {"co2asc", "Автокалибровка CO₂: 0 — выключить (если не проветриваешь неделями), пусто — включена",
+     "CO₂ auto calibration: 0 = off (if the room is never aired), empty = on"},
+    {"quiet", "Тихие часы бота, например 23-8: CO₂ и пыль ночью не присылать",
+     "Bot quiet hours, e.g. 23-8: no CO₂/dust messages at night"},
+    {"alarm", "Будильник, например 7:00 (пусто — выключен)", "Alarm, e.g. 7:00 (empty = off)"},
+    {"alarmdays", "Дни будильника: 12345 — будни, 67 — выходные, пусто — каждый день",
+     "Alarm days: 12345 = weekdays, 67 = weekend, empty = every day"},
+    {"alarmst", "Станция будильника: номер в списке радио (пусто = 1)",
+     "Alarm station: number in the radio list (empty = 1)"},
+    {"lang", "Язык: ru или en (пусто = ru)", "Language: ru or en (empty = ru)"},
+};
+
 static const char* fieldLabel(const char* name) {
-    if (!strcmp(name, "ssid")) return "Имя сети Wi-Fi (2,4 ГГц)";
-    if (!strcmp(name, "pass")) return "Пароль Wi-Fi";
-    if (!strcmp(name, "owm")) return "Ключ OpenWeatherMap";
-    if (!strcmp(name, "city")) return "Город для погоды (Petropavlovsk,KZ)";
-    if (!strcmp(name, "cmc")) return "Ключ CoinMarketCap";
-    if (!strcmp(name, "tz")) return "Часовой пояс POSIX (UTC+5 = &lt;+05&gt;-5)";
-    if (!strcmp(name, "tg")) return "Токен Telegram-бота (от @BotFather)";
-    if (!strcmp(name, "chat")) return "ID чата Telegram";
-    if (!strcmp(name, "report")) return "Ежедневная сводка, час 0–23 (пусто — нет)";
-    if (!strcmp(name, "webpass")) return "Пароль этой страницы (логин admin)";
-    if (!strcmp(name, "voice")) return "Сервер голоса (http://192.168.1.10:8765)";
-    if (!strcmp(name, "vkey")) return "Ключ сервера голоса (как AEGIS_KEY на сервере)";
-    if (!strcmp(name, "vol")) return "Громкость 0–21";
-    if (!strcmp(name, "radio")) return "Свои станции: Имя|адрес;Имя|адрес (пусто — встроенные)";
-    if (!strcmp(name, "wake")) return "Слово-активатор: 0 — выключен, пусто — включён (модель — на странице /wake)";
-    if (!strcmp(name, "wakecut")) return "Порог своего слова 0.5–0.99: срабатывает от чужих слов — выше, не слышит — ниже (пусто = 0.90)";
-    if (!strcmp(name, "night")) return "Ночной режим: часы ночи, например 23-7 (пусто — выключен)";
-    if (!strcmp(name, "nightbri")) return "Яркость экрана ночью 1–255 (пусто = 8)";
-    if (!strcmp(name, "bri")) return "Яркость экрана днём 1–255 (пусто = 200)";
-    if (!strcmp(name, "leds")) return "Адресная лента: число светодиодов до 60 (пусто — выключена)";
-    if (!strcmp(name, "ledbri")) return "Яркость ленты 1–255 (пусто = 64)";
-    if (!strcmp(name, "co2asc")) return "Автокалибровка CO₂: 0 — выключить (если не проветриваешь неделями), пусто — включена";
-    if (!strcmp(name, "quiet")) return "Тихие часы бота, например 23-8: CO₂ и пыль ночью не присылать";
-    if (!strcmp(name, "alarm")) return "Будильник, например 7:00 (пусто — выключен)";
-    if (!strcmp(name, "alarmdays")) return "Дни будильника: 12345 — будни, 67 — выходные, пусто — каждый день";
-    if (!strcmp(name, "alarmst")) return "Станция будильника: номер в списке радио (пусто = 1)";
+    for (const FieldLabel& f : FIELD_LABELS) {
+        if (!strcmp(name, f.name)) return t(f.ru, f.en);
+    }
     return name;
 }
 
 static void handleSettingsGet() {
     if (!authorized()) return;
-    String h = pageStart("Настройки AegisDesk");
-    h += F("<h1>Настройки</h1><form method='post' action='/settings'>");
+    String h = pageStart(t("Настройки AegisDesk", "AegisDesk settings"));
+    h += t("<h1>Настройки</h1>", "<h1>Settings</h1>");
+    h += F("<div class='card'><form method='post' action='/settings'>");
     for (int i = 0; i < settings::fieldCount(); ++i) {
         const char* name = settings::fieldName(i);
         const String value = settings::fieldValue(i);
@@ -292,7 +388,8 @@ static void handleSettingsGet() {
         if (settings::fieldSecret(i)) {
             // Секреты не выводим: только отметка, что значение есть.
             h += "' type='password' autocomplete='off' placeholder='";
-            h += value.length() > 0 ? "задано — пусто оставит как есть" : "не задано";
+            h += value.length() > 0 ? t("задано — пусто оставит как есть", "set — empty keeps it")
+                                    : t("не задано", "not set");
             h += "'>";
         } else {
             h += "' value='";
@@ -300,10 +397,15 @@ static void handleSettingsGet() {
             h += "'>";
         }
     }
-    h += F("<button type='submit'>Сохранить</button></form>"
-           "<p class='muted'>Пустое поле — оставить как было. «-» — очистить. "
-           "Wi-Fi и ключи применяются сразу, без перезагрузки.</p>"
-           "<p><a href='/'>← Назад</a></p></body></html>");
+    h += "<button type='submit'>";
+    h += t("Сохранить", "Save");
+    h += "</button></form></div><p class='muted'>";
+    h += t("Пустое поле — оставить как было. «-» — очистить. "
+           "Wi-Fi и ключи применяются сразу, без перезагрузки. "
+           "Wi‑Fi, время и язык можно поменять и на самих часах: Настройки.",
+           "Empty field = keep as is. \"-\" = clear. Wi-Fi and keys apply at once, no reboot. "
+           "Wi‑Fi, time and language can also be changed on the clock: Settings.");
+    h += F("</p></body></html>");
     s_server.send(200, "text/html; charset=utf-8", h);
 }
 
@@ -322,11 +424,13 @@ static void handleSettingsPost() {
         Serial.printf("Веб: изменена настройка %s\n", name);  // значение в лог не пишем
         ++changed;
     }
-    String h = pageStart("Сохранено");
-    h += F("<h1>Сохранено</h1><p>Изменено настроек: ");
+    String h = pageStart(t("Сохранено", "Saved"));
+    h += t("<h1>Сохранено</h1><div class='card'>Изменено настроек: ",
+           "<h1>Saved</h1><div class='card'>Settings changed: ");
     h += changed;
-    h += F("</p><p><a href='/settings'>← К настройкам</a> &nbsp; <a href='/'>На главную</a></p>"
-           "</body></html>");
+    h += "</div><p><a href='/settings'>";
+    h += t("← К настройкам", "← Back to settings");
+    h += F("</a></p></body></html>");
     s_server.send(200, "text/html; charset=utf-8", h);
 }
 
@@ -345,18 +449,22 @@ static void handleWakeGet() {
     if (!authorized()) return;
     char name[64];
     wake_word::modelName(name, sizeof(name));
-    String h = pageStart("Слово-активатор");
-    h += F("<h1>Слово-активатор</h1><p>Сейчас слушаю: <b>");
+    String h = pageStart(t("Слово-активатор", "Wake word"));
+    h += t("<h1>Слово-активатор</h1><div class='card'>Сейчас слушаю: <b>",
+           "<h1>Wake word</h1><div class='card'>Listening for: <b>");
     h += esc(name);
-    h += F("</b></p><form method='post' action='/wake' enctype='multipart/form-data'>"
-           "<label>Своя модель microWakeWord (файл .tflite, до 512 КБ)</label>"
-           "<input type='file' name='model' accept='.tflite'>"
-           "<button type='submit'>Загрузить</button></form>"
-           "<form method='post' action='/wake?remove=1'><button type='submit'>"
-           "Удалить свою, вернуть «Hey Jarvis»</button></form>"
-           "<p class='muted'>Как обучить своё слово (например «Аркадий») — docs/wake_word_training.md "
-           "в репозитории. Порог — настройка wakecut.</p>"
-           "<p><a href='/'>← Назад</a></p></body></html>");
+    h += F("</b><form method='post' action='/wake' enctype='multipart/form-data'><label>");
+    h += t("Своя модель microWakeWord (файл .tflite, до 512 КБ)", "Own microWakeWord model (.tflite, up to 512 KB)");
+    h += F("</label><input type='file' name='model' accept='.tflite'><button type='submit'>");
+    h += t("Загрузить", "Upload");
+    h += F("</button></form><form method='post' action='/wake?remove=1'><button type='submit'>");
+    h += t("Удалить свою, вернуть «Hey Jarvis»", "Remove own, back to \"Hey Jarvis\"");
+    h += "</button></form></div><p class='muted'>";
+    h += t("Как обучить своё слово (например «Аркадий») — docs/wake_word_training.md "
+           "в репозитории. Порог — настройка wakecut.",
+           "How to train your own word — docs/wake_word_training.md in the repository. "
+           "Threshold — the wakecut setting.");
+    h += F("</p></body></html>");
     s_server.send(200, "text/html; charset=utf-8", h);
 }
 
@@ -388,21 +496,26 @@ static void handleWakeUpload() {
 
 static void handleWakePost() {
     if (!authorizedPost()) return;
-    String h = pageStart("Слово-активатор");
+    String h = pageStart(t("Слово-активатор", "Wake word"));
     if (s_server.hasArg("remove")) {
         wake_word::removeCustom();
-        h += F("<h1>Своя модель удалена</h1><p>Снова слушаю «Hey Jarvis».</p>");
+        h += t("<h1>Своя модель удалена</h1><p>Снова слушаю «Hey Jarvis».</p>",
+               "<h1>Own model removed</h1><p>Listening for \"Hey Jarvis\" again.</p>");
     } else if (s_wakeUploadOk) {
-        h += F("<h1>Модель загружена</h1><p>Через пару секунд часы начнут слушать новое слово. "
-               "Если в логе «не модель microWakeWord» — вернётся запасная.</p>");
+        h += t("<h1>Модель загружена</h1><p>Через пару секунд часы начнут слушать новое слово. "
+               "Если в логе «не модель microWakeWord» — вернётся запасная.</p>",
+               "<h1>Model uploaded</h1><p>In a few seconds the clock listens for the new word. "
+               "If the log says it is not a microWakeWord model, the default comes back.</p>");
     } else {
-        h += F("<h1>Не загрузилось</h1><p>");
-        h += esc(s_wakeUploadErr[0] ? s_wakeUploadErr : "Файл не выбран");
+        h += t("<h1>Не загрузилось</h1><p>", "<h1>Upload failed</h1><p>");
+        h += esc(s_wakeUploadErr[0] ? s_wakeUploadErr : t("Файл не выбран", "No file chosen"));
         h += "</p>";
     }
     s_wakeUploadOk = false;
     s_wakeUploadErr[0] = '\0';
-    h += F("<p><a href='/wake'>← Назад</a></p></body></html>");
+    h += "<p><a href='/wake'>";
+    h += t("← Назад", "← Back");
+    h += F("</a></p></body></html>");
     s_server.send(200, "text/html; charset=utf-8", h);
 }
 
@@ -416,15 +529,19 @@ static bool s_otaOk = false;
 
 static void handleUpdateGet() {
     if (!authorized()) return;
-    String h = pageStart("Обновление прошивки");
-    h += F("<h1>Обновление прошивки</h1>"
-           "<p>Файл: <b>.pio/build/aegisdesk/firmware.bin</b> (после Build в PlatformIO). "
+    String h = pageStart(t("Обновление прошивки", "Firmware update"));
+    h += t("<h1>Обновление прошивки</h1><div class='card'>"
+           "Файл: <b>.pio/build/aegisdesk/firmware.bin</b> (после Build в PlatformIO). "
            "Запись ~30 с, потом часы перезагрузятся сами. Если таблица разделов менялась "
-           "(сказано в инструкции этапа) — шить только через USB.</p>"
-           "<form method='post' action='/update' enctype='multipart/form-data'>"
-           "<input type='file' name='firmware' accept='.bin'>"
-           "<button type='submit'>Обновить</button></form>"
-           "<p><a href='/'>← Назад</a></p></body></html>");
+           "(сказано в инструкции этапа) — шить только через USB.",
+           "<h1>Firmware update</h1><div class='card'>"
+           "File: <b>.pio/build/aegisdesk/firmware.bin</b> (after Build in PlatformIO). "
+           "Writing takes ~30 s, then the clock restarts. If the partition table changed "
+           "(the stage notes say so) — flash over USB only.");
+    h += F("<form method='post' action='/update' enctype='multipart/form-data'>"
+           "<input type='file' name='firmware' accept='.bin'><button type='submit'>");
+    h += t("Обновить", "Update");
+    h += F("</button></form></div></body></html>");
     s_server.send(200, "text/html; charset=utf-8", h);
 }
 
@@ -453,18 +570,22 @@ static void handleUpdateUpload() {
 
 static void handleUpdatePost() {
     if (!authorizedPost()) return;
-    String h = pageStart("Обновление прошивки");
+    String h = pageStart(t("Обновление прошивки", "Firmware update"));
     if (s_otaOk) {
-        h += F("<h1>Готово</h1><p>Перезагружаюсь. Через 20–30 с обнови главную страницу.</p>"
-               "</body></html>");
+        h += t("<h1>Готово</h1><p>Перезагружаюсь. Через 20–30 с обнови главную страницу.</p>",
+               "<h1>Done</h1><p>Restarting. Reload the home page in 20–30 s.</p>");
+        h += F("</body></html>");
         s_server.send(200, "text/html; charset=utf-8", h);
         Serial.println("Обновление: успешно, перезагрузка");
         delay(1500);  // дать странице уйти в браузер
         ESP.restart();
     }
-    h += F("<h1>Не получилось</h1><p>Старая прошивка осталась. Причина: ");
+    h += t("<h1>Не получилось</h1><p>Старая прошивка осталась. Причина: ",
+           "<h1>Failed</h1><p>The old firmware stays. Reason: ");
     h += esc(Update.errorString());
-    h += F("</p><p><a href='/update'>← Назад</a></p></body></html>");
+    h += "</p><p><a href='/update'>";
+    h += t("← Назад", "← Back");
+    h += F("</a></p></body></html>");
     s_server.send(200, "text/html; charset=utf-8", h);
 }
 
@@ -473,17 +594,30 @@ static void handleUpdatePost() {
 // /api/history. Часы только отдают числа.
 
 static void handleHistoryPage() {
-    String h = pageStart("История");
-    h += F("<h1>История показаний</h1>"
-           "<p><a href='#' onclick='load(24);return false'>Сутки</a> &nbsp; "
-           "<a href='#' onclick='load(72);return false'>3 дня</a> &nbsp; "
-           "<a href='#' onclick='load(168);return false'>Неделя</a></p>"
-           "<div id='c'>Загружаю...</div><p><a href='/'>← Назад</a></p>"
-           "<script>"
-           "const M=[['co2','CO₂, ppm','#6cf',[800,1200]],['pm25','PM2.5, мкг/м³','#fc6',[15,35]],"
-           "['temp','Температура, °C','#f88',[]],['rh','Влажность, %','#8cf',[]],"
-           "['voc','VOC, индекс','#c9f',[150,250]],['rad','Радиация, мкР/ч','#9f9',[]]];"
-           "function fmt(t){const d=new Date(t*1000);return d.toLocaleString('ru-RU',"
+    String h = pageStart(t("История", "History"));
+    // Подписи для скрипта графиков: на выбранном языке.
+    h += t("<h1>История показаний</h1>"
+           "<form class='inline'><button type='button' onclick='load(24)'>Сутки</button>"
+           "<button type='button' onclick='load(72)'>3 дня</button>"
+           "<button type='button' onclick='load(168)'>Неделя</button></form>"
+           "<div id='c'>Загружаю...</div>"
+           "<script>const L={none:'Истории пока нет: точка пишется раз в 5 минут, нужно точное время.',"
+           "fail:'Не загрузилось',loc:'ru-RU'};"
+           "const M=[['co2','CO₂, ppm','#2EC4B6',[800,1200]],['pm25','PM2.5, мкг/м³','#FFB020',[15,35]],"
+           "['temp','Температура, °C','#FF7A7A',[]],['rh','Влажность, %','#6CB8FF',[]],"
+           "['voc','VOC, индекс','#C99BFF',[150,250]],['rad','Радиация, мкР/ч','#3DDC84',[]]];</script>",
+           "<h1>Sensor history</h1>"
+           "<form class='inline'><button type='button' onclick='load(24)'>Day</button>"
+           "<button type='button' onclick='load(72)'>3 days</button>"
+           "<button type='button' onclick='load(168)'>Week</button></form>"
+           "<div id='c'>Loading...</div>"
+           "<script>const L={none:'No history yet: a point is saved every 5 minutes once the time is set.',"
+           "fail:'Failed to load',loc:'en-GB'};"
+           "const M=[['co2','CO₂, ppm','#2EC4B6',[800,1200]],['pm25','PM2.5, µg/m³','#FFB020',[15,35]],"
+           "['temp','Temperature, °C','#FF7A7A',[]],['rh','Humidity, %','#6CB8FF',[]],"
+           "['voc','VOC, index','#C99BFF',[150,250]],['rad','Radiation, µR/h','#3DDC84',[]]];</script>");
+    h += F("<script>"
+           "function fmt(t){const d=new Date(t*1000);return d.toLocaleString(L.loc,"
            "{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}"
            "function chart(d,k,name,col,lines){const v=d[k];if(!v||v.every(x=>x===null))return '';"
            "const W=600,H=160,P=34;let lo=Infinity,hi=-Infinity;"
@@ -493,19 +627,19 @@ static void handleHistoryPage() {
            "v.forEach((x,i)=>{if(x===null){pen=false;return}"
            "path+=(pen?'L':'M')+X(i).toFixed(1)+' '+Y(x).toFixed(1);pen=true});"
            "let g='';lines.forEach(l=>{if(l>lo&&l<hi)g+=`<line x1='${P}' x2='${W}' y1='${Y(l)}' y2='${Y(l)}' "
-           "stroke='#555' stroke-dasharray='4'/>`});"
+           "stroke='#3A4554' stroke-dasharray='4'/>`});"
            "const last=[...v].reverse().find(x=>x!==null);"
-           "return `<h2>${name}: ${last}</h2><svg viewBox='0 0 ${W} ${H}' style='width:100%'>"
-           "<text x='0' y='12' fill='#aaa' font-size='11'>${hi}</text>"
-           "<text x='0' y='${H-16}' fill='#aaa' font-size='11'>${lo}</text>"
-           "<text x='${P}' y='${H-2}' fill='#aaa' font-size='11'>${fmt(d.t0)}</text>"
-           "<text x='${W}' y='${H-2}' fill='#aaa' font-size='11' text-anchor='end'>"
+           "return `<div class='card'><h2>${name}: ${last}</h2><svg viewBox='0 0 ${W} ${H}' style='width:100%'>"
+           "<text x='0' y='12' fill='#8A96A3' font-size='11'>${hi}</text>"
+           "<text x='0' y='${H-16}' fill='#8A96A3' font-size='11'>${lo}</text>"
+           "<text x='${P}' y='${H-2}' fill='#8A96A3' font-size='11'>${fmt(d.t0)}</text>"
+           "<text x='${W}' y='${H-2}' fill='#8A96A3' font-size='11' text-anchor='end'>"
            "${fmt(d.t0+(v.length-1)*d.step)}</text>${g}"
-           "<path d='${path}' fill='none' stroke='${col}' stroke-width='1.5'/></svg>`}"
+           "<path d='${path}' fill='none' stroke='${col}' stroke-width='2'/></svg></div>`}"
            "function load(h){fetch('/api/history?h='+h).then(r=>r.json()).then(d=>{"
            "document.getElementById('c').innerHTML=d.n?M.map(m=>chart(d,...m)).join(''):"
-           "'<p>Истории пока нет: точка пишется раз в 5 минут, нужно точное время.</p>'})"
-           ".catch(()=>document.getElementById('c').textContent='Не загрузилось')}"
+           "'<p>'+L.none+'</p>'})"
+           ".catch(()=>document.getElementById('c').textContent=L.fail)}"
            "load(24);</script></body></html>");
     s_server.send(200, "text/html; charset=utf-8", h);
 }
@@ -573,6 +707,21 @@ static void handleRadio() {
     s_server.send(303, "text/plain", "");
 }
 
+// Переключатель RU / EN в шапке. Без пароля: язык никому не вредит,
+// но только со своей страницы (как и другие формы).
+static void handleLang() {
+    if (!sameOrigin()) {
+        s_server.send(403, "text/plain; charset=utf-8", "Forbidden");
+        return;
+    }
+    const String l = s_server.arg("l");
+    if (l == "ru" || l == "en") settings::set("lang", l);
+    // Вернуться на ту же страницу (Referer уже проверен sameOrigin).
+    const String back = s_server.header("Referer");
+    s_server.sendHeader("Location", back.length() > 0 ? back : String("/"));
+    s_server.send(303, "text/plain", "");
+}
+
 static void handleNotFound() {
     // В режиме точки доступа телефон проверяет «есть ли интернет» по своим
     // адресам — отправляем его на страницу настроек.
@@ -581,7 +730,8 @@ static void handleNotFound() {
         s_server.send(302, "text/plain", "");
         return;
     }
-    s_server.send(404, "text/plain; charset=utf-8", "Нет такой страницы");
+    i18n::refresh();
+    s_server.send(404, "text/plain; charset=utf-8", t("Нет такой страницы", "Page not found"));
 }
 
 static void taskBody(void*) {
@@ -590,6 +740,7 @@ static void taskBody(void*) {
     s_server.on("/settings", HTTP_POST, handleSettingsPost);
     s_server.on("/api/state", HTTP_GET, handleApiState);
     s_server.on("/radio", HTTP_POST, handleRadio);
+    s_server.on("/lang", HTTP_POST, handleLang);
     s_server.on("/wake", HTTP_GET, handleWakeGet);
     s_server.on("/history", HTTP_GET, handleHistoryPage);
     s_server.on("/api/history", HTTP_GET, handleHistoryApi);

@@ -100,7 +100,7 @@ static bool fetchWeather(const settings::Config& cfg) {
     net_data::urlEncode(cfg.city.c_str(), city, sizeof(city));
     // Ключ в адресе — так требует OpenWeatherMap; по HTTPS адрес зашифрован.
     String url = String("https://api.openweathermap.org/data/2.5/weather?q=") + city +
-                 "&units=metric&lang=ru&appid=" + cfg.owmKey;
+                 "&units=metric&lang=" + (cfg.lang == "en" ? String("en") : String("ru")) + "&appid=" + cfg.owmKey;
     String body;
     httpsGet(url.c_str(), body);
 

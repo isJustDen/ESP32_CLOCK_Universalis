@@ -112,4 +112,8 @@ Result evaluate(const Readings& r, const Thresholds& t = Thresholds{});
 // Название уровня по-русски: «Хорошо», «Умеренно», «Плохо», «Нет данных».
 const char* levelName(Level level);
 
+// То же по-английски: уровень и совет (для экрана и веба на английском).
+const char* levelNameEn(Level level);
+const char* adviceEn(const Result& r, const Thresholds& t = Thresholds{});
+
 }  // namespace air_quality

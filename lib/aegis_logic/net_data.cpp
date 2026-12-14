@@ -78,6 +78,54 @@ bool parseWeather(const char* json, size_t len, Weather& out, const char** error
     return true;
 }
 
+// Пример (сокращён): {"list":[{"dt":1765591200,"main":{"temp":-12.3},"pop":0.2}, ...],
+//                     "city":{"timezone":18000}}
+bool parseForecast(const char* json, size_t len, Forecast& out, const char** error) {
+    // Фильтр: из ~16 КБ ответа берём только нужные поля.
+    JsonDocument filter;
+    filter["list"][0]["dt"] = true;
+    filter["list"][0]["main"]["temp"] = true;
+    filter["list"][0]["pop"] = true;
+    filter["city"]["timezone"] = true;
+    filter["message"] = true;
+    JsonDocument doc;
+    if (deserializeJson(doc, json, len, DeserializationOption::Filter(filter))) {
+        setError(error, "прогноз: ответ не JSON");
+        return false;
+    }
+    JsonArrayConst list = doc["list"];
+    if (list.isNull() || list.size() == 0) {
+        setError(error, doc["message"] | "прогноз: нет списка");
+        return false;
+    }
+    Forecast f;
+    f.tzOffsetSec = doc["city"]["timezone"] | 0;
+    const int64_t firstDay = ((list[0]["dt"] | (int64_t)0) + f.tzOffsetSec) / 86400;
+    int h = 0;
+    for (JsonObjectConst item : list) {
+        const int64_t t = item["dt"] | (int64_t)0;
+        const float temp = num(item["main"]["temp"]);
+        const int pop = item["pop"].is<float>() ? static_cast<int>(item["pop"].as<float>() * 100 + 0.5f) : -1;
+        if (h < FORECAST_HOURS) {
+            f.hours[h].time = t;
+            f.hours[h].tempC = temp;
+            f.hours[h].popPct = pop;
+            ++h;
+        }
+        const int64_t day = (t + f.tzOffsetSec) / 86400;
+        const int d = static_cast<int>(day - firstDay) - 1;  // 0 = завтра
+        if (d < 0 || d >= FORECAST_DAYS || isnan(temp)) continue;
+        ForecastDay& fd = f.days[d];
+        fd.noon = day * 86400 + 43200 - f.tzOffsetSec;
+        fd.minC = isnan(fd.minC) ? temp : fminf(fd.minC, temp);
+        fd.maxC = isnan(fd.maxC) ? temp : fmaxf(fd.maxC, temp);
+        if (pop > fd.popPct) fd.popPct = pop;
+    }
+    f.valid = h > 0;
+    out = f;
+    return f.valid;
+}
+
 // Пример: {"result":"success","time_last_update_unix":1765584151,
 //          "rates":{"USD":1,"KZT":512.3,"RUB":79.1,"CNY":7.1,"EUR":0.86}}
 bool parseCurrency(const char* json, size_t len, Currency& out, const char** error) {

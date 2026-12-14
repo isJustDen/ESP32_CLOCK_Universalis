@@ -52,6 +52,30 @@ struct Weather {
     int32_t tzOffsetSec = 0;     // сдвиг пояса города от UTC
 };
 
+// --- Прогноз (OpenWeatherMap /forecast: точки через 3 часа на 5 дней) --------
+constexpr int FORECAST_HOURS = 8;   // ближайшие сутки: 8 точек по 3 часа
+constexpr int FORECAST_DAYS = 4;    // завтра и ещё 3 дня
+
+struct ForecastPoint {
+    int64_t time = 0;            // UTC, секунды с 1970
+    float tempC = NAN;
+    int popPct = -1;             // вероятность осадков, %
+};
+
+struct ForecastDay {
+    int64_t noon = 0;            // UTC полдня этого дня (для дня недели)
+    float minC = NAN;
+    float maxC = NAN;
+    int popPct = -1;             // самая большая вероятность осадков за день
+};
+
+struct Forecast {
+    bool valid = false;
+    int32_t tzOffsetSec = 0;     // сдвиг пояса города от UTC
+    ForecastPoint hours[FORECAST_HOURS];
+    ForecastDay days[FORECAST_DAYS];
+};
+
 // --- Курсы валют (open.er-api.com, база USD) ---------------------------------
 struct Currency {
     bool valid = false;
@@ -88,6 +112,9 @@ const char* coinIdList();
 // --- Разбор ответов. true — нужные поля найдены. -------------------------------
 // error (если не nullptr) получает короткое описание ошибки.
 bool parseWeather(const char* json, size_t len, Weather& out, const char** error = nullptr);
+// Дни группируются по местной дате города; сегодняшний день пропускается,
+// в days — следующие FORECAST_DAYS.
+bool parseForecast(const char* json, size_t len, Forecast& out, const char** error = nullptr);
 bool parseCurrency(const char* json, size_t len, Currency& out, const char** error = nullptr);
 // Цены: заполняет найденные монеты, остальные не трогает.
 bool parseCryptoQuotes(const char* json, size_t len, Crypto& out, const char** error = nullptr);

@@ -117,6 +117,20 @@ static bool fetchWeather(const settings::Config& cfg) {
         s.weatherAtMs = millis();
     });
     Serial.printf("Погода: %s, %.1f C, %s\n", w.city, w.tempC, w.description);
+
+    // Прогноз тем же ключом. Не получился — не страшно: текущая погода уже есть,
+    // прогноз останется прошлый.
+    url = String("https://api.openweathermap.org/data/2.5/forecast?q=") + city +
+          "&units=metric&cnt=40&appid=" + cfg.owmKey;
+    body = "";
+    httpsGet(url.c_str(), body);
+    net_data::Forecast f;
+    if (net_data::parseForecast(body.c_str(), body.length(), f, &err)) {
+        state::modify([&](state::Snapshot& s) { s.forecast = f; });
+        Serial.printf("Прогноз: завтра %.0f..%.0f C\n", f.days[0].minC, f.days[0].maxC);
+    } else {
+        Serial.printf("Прогноз: %s\n", body.length() > 0 && err ? err : "нет ответа");
+    }
     return true;
 }
 

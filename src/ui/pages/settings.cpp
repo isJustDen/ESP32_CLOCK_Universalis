@@ -179,6 +179,36 @@ static void openPrivacy() {
     app::onRefresh(c, refreshPrivacy);
 }
 
+// --- Калибровка касания -------------------------------------------------------------
+// Касание промахивается — откалибровать заново. Калибровка идёт при
+// включении (до запуска интерфейса), поэтому: отметка + перезагрузка.
+static void restartTimerCb(lv_timer_t*) { ESP.restart(); }
+
+static void calibrateCb(lv_event_t* e) {
+    display::requestCalibration();
+    lv_obj_t* btn = static_cast<lv_obj_t*>(lv_event_get_target(e));
+    lv_label_set_text(lv_obj_get_child(btn, 0), t("Перезагружаюсь...", "Restarting..."));
+    Serial.println("Экран: калибровка касания после перезагрузки");
+    lv_timer_t* tm = lv_timer_create(restartTimerCb, 700, nullptr);  // успеть нарисовать
+    lv_timer_set_repeat_count(tm, 1);
+}
+
+static void openTouchCal() {
+    lv_obj_t* c = app::openPanel(t("Калибровка касания", "Touch calibration"));
+    if (c == nullptr) return;
+    lv_obj_t* l = theme::label(c, fonts::small(), theme::text(),
+                               t("Если касание попадает мимо кнопок — откалибруй экран. Часы "
+                                 "перезагрузятся, на экране появятся стрелки в углах: коснись "
+                                 "каждого угла по очереди (лучше стилусом или ногтем).",
+                                 "If touches miss the buttons, calibrate the screen. The clock "
+                                 "restarts and shows arrows in the corners: touch each corner in "
+                                 "turn (a stylus or fingernail works best)."));
+    lv_obj_set_width(l, 440);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_t* b = theme::button(c, t("Перезагрузить и откалибровать", "Restart and calibrate"), calibrateCb);
+    lv_obj_set_width(b, 440);
+}
+
 // --- Об устройстве ------------------------------------------------------------------
 static lv_obj_t* s_about = nullptr;
 
@@ -241,6 +271,7 @@ static const SettingsTile TILES[] = {
     {LV_SYMBOL_BELL, "Время и дата", "Time and date", openTime},
     {LV_SYMBOL_IMAGE, "Экран и лента", "Display, LED strip", openScreen},
     {LV_SYMBOL_EYE_OPEN, "Камера и микрофон", "Camera, microphone", openPrivacy},
+    {LV_SYMBOL_EDIT, "Калибровка касания", "Touch calibration", openTouchCal},
     {LV_SYMBOL_SETTINGS, "Об устройстве", "About", openAbout},
 };
 

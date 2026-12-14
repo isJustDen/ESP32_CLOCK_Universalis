@@ -85,6 +85,7 @@ struct Snapshot {
     char apPass[12] = "";
     bool timeSynced = false;       // время получено из интернета
     net_data::Weather weather;
+    net_data::Forecast forecast;   // прогноз: сутки по 3 часа и 4 дня
     net_data::Currency currency;
     net_data::Crypto crypto;
     uint32_t weatherAtMs = 0;      // millis() последнего удачного обновления, 0 = не было

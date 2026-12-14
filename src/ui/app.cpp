@@ -61,6 +61,7 @@ static const PageDef PAGES[] = {
     {"Воздух", "Air", pages::buildAir},
     {"Графики", "Charts", pages::buildCharts},
     {"Погода", "Weather", pages::buildWeather},
+    {"Прогноз", "Forecast", pages::buildForecast},
     {"Рынки", "Markets", pages::buildMarkets},
     {"Радио", "Radio", pages::buildRadio},
     {"Будильник", "Alarm", pages::buildAlarm},

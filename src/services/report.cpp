@@ -87,6 +87,11 @@ void weather(const state::Snapshot& s, char* out, size_t size) {
     add(out, size, t("Ощущается %+.0f °C, ветер %s м/с %s\n", "Feels like %+.0f °C, wind %s m/s %s\n"),
         w.feelsLikeC, val(wind, 16, "%.1f", w.windMs),
         i18n::en() ? "" : net_data::windDirection(w.windDeg));
+    const net_data::ForecastDay& tomorrow = s.forecast.days[0];
+    if (s.forecast.valid && !isnan(tomorrow.minC)) {
+        add(out, size, t("Завтра %+.0f…%+.0f °C, осадки %d%%\n", "Tomorrow %+.0f…%+.0f °C, precipitation %d%%\n"),
+            tomorrow.minC, tomorrow.maxC, tomorrow.popPct < 0 ? 0 : tomorrow.popPct);
+    }
 }
 
 void markets(const state::Snapshot& s, char* out, size_t size) {

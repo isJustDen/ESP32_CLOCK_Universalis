@@ -176,6 +176,11 @@ void setupTouch(bool forceCalibrate) {
     Preferences prefs;
     prefs.begin(NVS_NAMESPACE, false);  // false = чтение и запись
 
+    // Отметка «откалибровать заново» из настроек на экране.
+    if (prefs.getBool("recal", false)) {
+        prefs.remove("recal");
+        forceCalibrate = true;
+    }
     bool haveSaved = prefs.getBytesLength(NVS_KEY) == sizeof(cal);
     if (haveSaved && !forceCalibrate) {
         prefs.getBytes(NVS_KEY, cal, sizeof(cal));
@@ -190,6 +195,13 @@ void setupTouch(bool forceCalibrate) {
         }
         Serial.println();
     }
+    prefs.end();
+}
+
+void requestCalibration() {
+    Preferences prefs;
+    prefs.begin(NVS_NAMESPACE, false);
+    prefs.putBool("recal", true);
     prefs.end();
 }
 

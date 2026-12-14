@@ -151,6 +151,45 @@ static void test_pressure() {
     TEST_ASSERT_FLOAT_WITHIN(0.1f, 761.3f, hpaToMmHg(1015.0f));
 }
 
+// Прогноз: пояс UTC+5. Первая точка 2026-12-14 22:00 местного (17:00 UTC),
+// дальше по 3 часа: 15-го — 8 точек, 16-го — одна.
+static void test_forecast_days() {
+    const char* json =
+        "{\"cod\":\"200\",\"list\":["
+        "{\"dt\":1797267600,\"main\":{\"temp\":-10},\"pop\":0},"      // 14.12 22:00
+        "{\"dt\":1797278400,\"main\":{\"temp\":-12},\"pop\":0.1},"    // 15.12 01:00
+        "{\"dt\":1797289200,\"main\":{\"temp\":-14},\"pop\":0.2},"
+        "{\"dt\":1797300000,\"main\":{\"temp\":-13},\"pop\":0.6},"
+        "{\"dt\":1797310800,\"main\":{\"temp\":-8},\"pop\":0.3},"
+        "{\"dt\":1797321600,\"main\":{\"temp\":-6},\"pop\":0},"
+        "{\"dt\":1797332400,\"main\":{\"temp\":-7},\"pop\":0},"
+        "{\"dt\":1797343200,\"main\":{\"temp\":-9},\"pop\":0},"
+        "{\"dt\":1797354000,\"main\":{\"temp\":-11},\"pop\":0},"     // 15.12 22:00
+        "{\"dt\":1797364800,\"main\":{\"temp\":-15},\"pop\":0.9}"     // 16.12 01:00
+        "],\"city\":{\"name\":\"X\",\"timezone\":18000}}";
+    Forecast f;
+    TEST_ASSERT_TRUE(parseForecast(json, strlen(json), f));
+    TEST_ASSERT_EQUAL(18000, f.tzOffsetSec);
+    TEST_ASSERT_EQUAL_INT64(1797267600, f.hours[0].time);
+    TEST_ASSERT_EQUAL(10, f.hours[1].popPct);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, -9.0f, f.hours[7].tempC);
+    // Сегодня (14-е) пропущено, days[0] — 15-е.
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, -14.0f, f.days[0].minC);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, -6.0f, f.days[0].maxC);
+    TEST_ASSERT_EQUAL(60, f.days[0].popPct);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, -15.0f, f.days[1].minC);
+    TEST_ASSERT_EQUAL(90, f.days[1].popPct);
+    TEST_ASSERT_TRUE(isnan(f.days[2].minC));
+}
+
+static void test_forecast_error() {
+    const char* json = "{\"cod\":\"401\",\"message\":\"Invalid API key\"}";
+    Forecast f;
+    const char* err = nullptr;
+    TEST_ASSERT_FALSE(parseForecast(json, strlen(json), f, &err));
+    TEST_ASSERT_EQUAL_STRING("Invalid API key", err);
+}
+
 static int runAll() {
     UNITY_BEGIN();
     RUN_TEST(test_weather_ok);
@@ -166,6 +205,8 @@ static int runAll() {
     RUN_TEST(test_wind_direction);
     RUN_TEST(test_url_encode);
     RUN_TEST(test_pressure);
+    RUN_TEST(test_forecast_days);
+    RUN_TEST(test_forecast_error);
     return UNITY_END();
 }
 

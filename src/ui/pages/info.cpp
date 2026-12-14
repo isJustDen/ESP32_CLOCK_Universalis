@@ -95,7 +95,16 @@ static void refreshWeather() {
     char rise[8], set[8];
     cityTime(rise, sizeof(rise), w.sunrise, w.tzOffsetSec);
     cityTime(set, sizeof(set), w.sunset, w.tzOffsetSec);
-    lv_label_set_text_fmt(W.sun, t("Восход %s     Закат %s", "Sunrise %s     Sunset %s"), rise, set);
+    // Воздух на улице (OpenWeatherMap, индекс 1..5) — в ту же строку.
+    static const char* const AQI_RU[] = {"", "хороший", "неплохой", "средний", "плохой", "очень плохой"};
+    static const char* const AQI_EN[] = {"", "good", "fair", "moderate", "poor", "very poor"};
+    const net_data::OutdoorAir& a = s.outdoor;
+    if (a.valid) {
+        lv_label_set_text_fmt(W.sun, t("Восход %s   Закат %s   Воздух: %s", "Sunrise %s   Sunset %s   Air: %s"), rise,
+                              set, i18n::en() ? AQI_EN[a.aqi] : AQI_RU[a.aqi]);
+    } else {
+        lv_label_set_text_fmt(W.sun, t("Восход %s     Закат %s", "Sunrise %s     Sunset %s"), rise, set);
+    }
 }
 
 void buildWeather(lv_obj_t* tile) {

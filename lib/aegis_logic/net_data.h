@@ -50,7 +50,19 @@ struct Weather {
     int64_t sunrise = 0;         // UTC, секунды с 1970
     int64_t sunset = 0;
     int32_t tzOffsetSec = 0;     // сдвиг пояса города от UTC
+    float lat = NAN;             // координаты города: для запроса воздуха на улице
+    float lon = NAN;
 };
+
+// --- Воздух на улице (OpenWeatherMap /air_pollution, тот же ключ) -------------
+struct OutdoorAir {
+    bool valid = false;
+    int aqi = 0;                 // 1 хорошо, 2 удовлетворительно, 3 средне, 4 плохо, 5 очень плохо
+    float pm25 = NAN;            // мкг/м³
+    float pm10 = NAN;
+};
+
+bool parseAirPollution(const char* json, size_t len, OutdoorAir& out, const char** error = nullptr);
 
 // --- Прогноз (OpenWeatherMap /forecast: точки через 3 часа на 5 дней) --------
 constexpr int FORECAST_HOURS = 8;   // ближайшие сутки: 8 точек по 3 часа

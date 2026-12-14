@@ -42,6 +42,9 @@ bool timeValid();
 // Записать текущее системное время ESP32 в DS3231 (после NTP).
 bool saveSystemTime();
 
+// Прочитать время DS3231 (Unix, UTC). false — нет микросхемы или время неверное.
+bool readUnix(int64_t& out);
+
 // Температура кристалла DS3231, °C (точность ±3 °C, только для справки).
 float temperature();
 

@@ -52,7 +52,8 @@ static void refreshAir() {
     setCell(A_HUM, s.air.humidityPct, 0, "%");
     setCell(A_VOC, s.air.vocIndex, 0, "");
     setCell(A_NOX, s.air.noxIndex, 0, "");
-    setCell(A_RAD, s.radDynamic, 1, t("мкР/ч", "µR/h"));
+    // Трубка молчит — число на экране ничего не значит: показываем «—».
+    setCell(A_RAD, s.radTubeOk ? s.radDynamic : NAN, 1, t("мкР/ч", "µR/h"));
     setCell(A_BASE, s.radBaseline, 1, t("мкР/ч", "µR/h"));
 
     const air_quality::Thresholds th;

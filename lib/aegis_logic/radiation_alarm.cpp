@@ -84,4 +84,24 @@ float Baseline::value() const {
     return collectedMs_ >= warmupMs_ ? mean_ : NAN;
 }
 
+TubeEvent TubeWatch::update(uint32_t nowMs, uint32_t pulses) {
+    if (!started_) {
+        started_ = true;
+        lastPulseMs_ = nowMs;
+    }
+    if (pulses > 0) {
+        lastPulseMs_ = nowMs;
+        if (!ok_) {
+            ok_ = true;
+            return TubeEvent::Recovered;
+        }
+        return TubeEvent::None;
+    }
+    if (ok_ && nowMs - lastPulseMs_ >= silenceMs_) {  // вычитание переживает переполнение millis()
+        ok_ = false;
+        return TubeEvent::Failed;
+    }
+    return TubeEvent::None;
+}
+
 }  // namespace radiation

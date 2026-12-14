@@ -83,17 +83,22 @@ static void refreshHome() {
                                           "Setup: Wi‑Fi %s, password %s, http://192.168.4.1"),
                               s.apSsid, s.apPass);
     } else if (s.radAlarm) {
-        lv_label_set_text_fmt(H.status, t("☢ РАДИАЦИЯ %.1f мкР/ч", "☢ RADIATION %.1f µR/h"), s.radDynamic);
+        lv_label_set_text_fmt(H.status, t(LV_SYMBOL_WARNING " РАДИАЦИЯ %.1f мкР/ч", LV_SYMBOL_WARNING " RADIATION %.1f µR/h"), s.radDynamic);
+    } else if (!s.radTubeOk) {
+        lv_label_set_text(H.status, t(LV_SYMBOL_WARNING " Счётчик Гейгера молчит 15 мин: проверь RadSens",
+                                      LV_SYMBOL_WARNING " Geiger counter silent for 15 min: check the RadSens"));
+    } else if (s.closeWindowHint) {
+        lv_label_set_text(H.status, t(LV_SYMBOL_OK "  Можно закрывать окно", LV_SYMBOL_OK "  You can close the window"));
     } else if (s.sound == state::SoundMode::Listening || s.sound == state::SoundMode::Thinking ||
                s.sound == state::SoundMode::Speaking) {
         lv_label_set_text(H.status, s.voiceReply[0] ? s.voiceReply : t("Слушаю...", "Listening..."));
     } else if (s.radioIndex >= 0) {
-        lv_label_set_text_fmt(H.status, "♪ %s%s%s", s.radioName, s.streamTitle[0] ? " — " : "",
+        lv_label_set_text_fmt(H.status, LV_SYMBOL_AUDIO " %s%s%s", s.radioName, s.streamTitle[0] ? " — " : "",
                               s.streamTitle);
     } else {
         lv_label_set_text(H.status, i18n::en() ? air_quality::adviceEn(s.airResult) : s.airResult.advice);
     }
-    lv_obj_set_style_text_color(H.status, s.radAlarm ? theme::bad() : theme::muted(), 0);
+    lv_obj_set_style_text_color(H.status, s.radAlarm ? theme::bad() : !s.radTubeOk ? theme::warn() : theme::muted(), 0);
     lv_label_set_text(lv_obj_get_child(H.radioBtn, 0),
                       s.radioIndex >= 0 ? LV_SYMBOL_STOP "  " LV_SYMBOL_AUDIO : LV_SYMBOL_PLAY "  " LV_SYMBOL_AUDIO);
 }

@@ -214,6 +214,15 @@ static lv_obj_t* s_about = nullptr;
 
 static void refreshAbout() {
     const state::Snapshot s = state::get();
+    // Уход DS3231 меряется по времени из интернета, раз в сутки.
+    char drift[48];
+    if (!s.hasRtc) {
+        snprintf(drift, sizeof(drift), "%s", t("нет", "none"));
+    } else if (isnan(s.rtcDriftSPerDay)) {
+        snprintf(drift, sizeof(drift), "%s", t("уход ещё меряется (сутки)", "drift is being measured (a day)"));
+    } else {
+        snprintf(drift, sizeof(drift), t("уход %+.1f с/сутки", "drift %+.1f s/day"), s.rtcDriftSPerDay);
+    }
     lv_label_set_text_fmt(
         s_about,
         t("Веб-страница:  http://%s  (aegisdesk.local)\n"
@@ -221,19 +230,21 @@ static void refreshAbout() {
           "Питание:  %s\n"
           "Работает:  %lu ч %lu мин\n"
           "Память:  SRAM %lu КБ, PSRAM %lu КБ свободно\n"
-          "Тумблеры и энкодер %s, камера %s, микрофон %s",
+          "Тумблеры и энкодер %s, камера %s, микрофон %s\n"
+          "Часы DS3231:  %s",
           "Web page:  http://%s  (aegisdesk.local)\n"
           "Wi‑Fi:  %s, %d dBm\n"
           "Power:  %s\n"
           "Uptime:  %lu h %lu min\n"
           "Memory:  SRAM %lu KB, PSRAM %lu KB free\n"
-          "Switches and encoder %s, camera %s, microphone %s"),
+          "Switches and encoder %s, camera %s, microphone %s\n"
+          "DS3231 clock:  %s"),
         s.ip[0] ? s.ip : "—", s.wifiConnected ? WiFi.SSID().c_str() : t("нет", "none"), s.wifiRssi,
         s.usbPower ? "USB" : t("аккумулятор", "battery"),
         (unsigned long)(millis() / 3600000UL), (unsigned long)(millis() / 60000UL % 60),
         (unsigned long)(ESP.getFreeHeap() / 1024), (unsigned long)(ESP.getFreePsram() / 1024),
         s.hasExpander ? t("есть", "present") : t("нет (всё с экрана)", "none (touch only)"), s.camSwitchOn ? t("вкл", "on") : t("выкл", "off"),
-        s.micSwitchOn ? t("вкл", "on") : t("выкл", "off"));
+        s.micSwitchOn ? t("вкл", "on") : t("выкл", "off"), drift);
 }
 
 static void openAbout() {

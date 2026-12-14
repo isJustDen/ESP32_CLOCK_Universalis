@@ -139,6 +139,26 @@ static void test_baseline_restore() {
     TEST_ASSERT_TRUE(isnan(bad.value()));
 }
 
+static void test_tube_silence() {
+    TubeWatch w(15 * 60000UL);
+    TEST_ASSERT_EQUAL(TubeEvent::None, w.update(1000, 0));
+    TEST_ASSERT_EQUAL(TubeEvent::None, w.update(1000 + 14 * 60000UL, 0));
+    TEST_ASSERT_TRUE(w.ok());
+    TEST_ASSERT_EQUAL(TubeEvent::Failed, w.update(1000 + 15 * 60000UL, 0));
+    TEST_ASSERT_FALSE(w.ok());
+    TEST_ASSERT_EQUAL(TubeEvent::None, w.update(1000 + 16 * 60000UL, 0));  // одно сообщение
+    TEST_ASSERT_EQUAL(TubeEvent::Recovered, w.update(1000 + 17 * 60000UL, 2));
+    TEST_ASSERT_TRUE(w.ok());
+}
+
+static void test_tube_pulses_keep_alive() {
+    TubeWatch w(15 * 60000UL);
+    for (uint32_t m = 0; m < 60; ++m) {
+        TEST_ASSERT_EQUAL(TubeEvent::None, w.update(m * 60000UL, m % 10 == 0 ? 1 : 0));
+    }
+    TEST_ASSERT_TRUE(w.ok());
+}
+
 static int runAll() {
     UNITY_BEGIN();
     RUN_TEST(test_threshold);
@@ -153,6 +173,8 @@ static int runAll() {
     RUN_TEST(test_baseline_follows_slowly);
     RUN_TEST(test_baseline_skips_nan);
     RUN_TEST(test_baseline_restore);
+    RUN_TEST(test_tube_silence);
+    RUN_TEST(test_tube_pulses_keep_alive);
     return UNITY_END();
 }
 

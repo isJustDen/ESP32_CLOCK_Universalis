@@ -215,6 +215,10 @@ static void handleRoot() {
             num(s.radDynamic, 1));
     row(h, t("Свой фон / порог", "Background / threshold"),
         num(s.radBaseline, 1) + " / " + num(s.radThreshold, 1));
+    if (!s.radTubeOk) {
+        row(h, t("Трубка", "Tube"),
+            String("<b class='bad'>") + t("нет импульсов 15 мин", "no pulses for 15 min") + "</b>");
+    }
     h += F("</table>");
     cardEnd(h);
 
@@ -677,6 +681,7 @@ static void handleApiState() {
     put(rad, "baseline", s.radBaseline);
     put(rad, "threshold", s.radThreshold);
     rad["alarm"] = s.radAlarm;
+    rad["tubeOk"] = s.radTubeOk;
     if (s.weather.valid) {
         JsonObject w = doc["weather"].to<JsonObject>();
         w["city"] = s.weather.city;

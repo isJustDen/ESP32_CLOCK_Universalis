@@ -7,7 +7,11 @@
 #include <NetworkClientSecure.h>
 #include <WiFi.h>
 #include <esp_sntp.h>
+#include <Preferences.h>
 
+#include "clock_drift.h"
+#include "core/alerts.h"
+#include "core/i18n.h"
 #include "core/settings.h"
 #include "core/state.h"
 #include "drivers/rtc_ds3231.h"
@@ -35,6 +39,44 @@ void requestRefresh() {
 // Здесь только ставим флаг: I2C и лог — в своей задаче.
 static void onTimeSync(struct timeval*) {
     s_timeSyncedEvent = true;
+}
+
+// Время из интернета пришло: сверить с DS3231, измерить уход, при нужде
+// переписать (логика — lib/aegis_logic/clock_drift). Опорное время и
+// последний уход хранятся в NVS «rtc», чтобы пережить перезагрузку.
+static bool syncRtc() {
+    Preferences p;
+    p.begin("rtc", false);
+    const int64_t ref = p.getLong64("ref", 0);
+    float drift = p.getFloat("drift", NAN);
+    const time_t now = time(nullptr);
+    int64_t rtcNow = 0;
+    clock_drift::Step st;
+    if (rtc_ds3231::readUnix(rtcNow)) {
+        st = clock_drift::step(rtcNow, now, ref);
+    } else {
+        st.write = true;  // DS3231 пуст или неверен — просто записать
+    }
+    bool saved = false;
+    if (st.write) {
+        saved = rtc_ds3231::saveSystemTime();
+        if (saved) p.putLong64("ref", now);
+    }
+    if (!isnan(st.driftSPerDay)) {
+        drift = st.driftSPerDay;
+        p.putFloat("drift", drift);
+        Serial.printf("DS3231: уход %+.1f с за сутки\n", drift);
+        if (fabsf(drift) > clock_drift::WARN_S_PER_DAY) {
+            alerts::info(i18n::t("🕒 Часы DS3231 уходят на %+.1f с за сутки (норма меньше 0,2). "
+                                 "Проверь батарейку CR2032 или замени модуль.",
+                                 "🕒 The DS3231 clock drifts %+.1f s per day (normal is under 0.2). "
+                                 "Check the CR2032 battery or replace the module."),
+                         drift);
+        }
+    }
+    p.end();
+    state::modify([&](state::Snapshot& s) { s.rtcDriftSPerDay = drift; });
+    return saved;
 }
 
 // Одно задание расписания.
@@ -130,6 +172,23 @@ static bool fetchWeather(const settings::Config& cfg) {
         Serial.printf("Прогноз: завтра %.0f..%.0f C\n", f.days[0].minC, f.days[0].maxC);
     } else {
         Serial.printf("Прогноз: %s\n", body.length() > 0 && err ? err : "нет ответа");
+    }
+
+    // Воздух на улице — раз в час, по координатам города из ответа погоды.
+    static uint32_t lastAirMs = 0;
+    if (!isnan(w.lat) && !isnan(w.lon) && (lastAirMs == 0 || millis() - lastAirMs >= 3600000UL)) {
+        url = String("https://api.openweathermap.org/data/2.5/air_pollution?lat=") + String(w.lat, 3) +
+              "&lon=" + String(w.lon, 3) + "&appid=" + cfg.owmKey;
+        body = "";
+        httpsGet(url.c_str(), body);
+        net_data::OutdoorAir a;
+        if (net_data::parseAirPollution(body.c_str(), body.length(), a, &err)) {
+            lastAirMs = millis();
+            state::modify([&](state::Snapshot& s) { s.outdoor = a; });
+            Serial.printf("Воздух на улице: AQI %d, PM2.5 %.0f\n", a.aqi, a.pm25);
+        } else {
+            Serial.printf("Воздух на улице: %s\n", body.length() > 0 && err ? err : "нет ответа");
+        }
     }
     return true;
 }
@@ -330,7 +389,7 @@ static void taskBody(void*) {
 
         if (s_timeSyncedEvent) {
             s_timeSyncedEvent = false;
-            const bool saved = rtc_ds3231::saveSystemTime();
+            const bool saved = syncRtc();
             state::modify([](state::Snapshot& s) { s.timeSynced = true; });
             Serial.printf("Время: получено из интернета%s\n", saved ? ", записано в DS3231" : "");
         }

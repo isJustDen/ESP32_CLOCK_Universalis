@@ -16,6 +16,7 @@
 #include "core/alerts.h"
 #include "core/i18n.h"
 #include "pins.h"
+#include "airing.h"
 #include "radiation_alarm.h"
 #include "threshold_alert.h"
 #include <Preferences.h>
@@ -238,6 +239,9 @@ static void taskBody(void*) {
 
     radiation::Alarm alarm;
     radiation::Baseline baseline;
+    radiation::TubeWatch tube;
+    airing::Watch airingWatch;
+    uint32_t closeHintUntilMs = 0;  // 0 — подсказки на экране нет
     // Тревоги по воздуху: выше порога 5 минут подряд, отбой ниже второго порога.
     // CO₂ 1200/1000 ppm (ТЗ: выше 1200 — плохо), PM2.5 35/25 мкг/м³ (ВОЗ: 35 — плохо).
     threshold_alert::Alert co2Alert(1200.0f, 1000.0f);
@@ -276,6 +280,7 @@ static void taskBody(void*) {
         if (spsSlot.present && sps30::poll(sps)) spsSlot.lastDataMs = now;
         if (stale(spsSlot, now)) sps = sps30::Data{};
 
+        rad.pulses = 0;
         if (radSlot.present && radsens::read(rad)) radSlot.lastDataMs = now;
         if (stale(radSlot, now)) rad = radsens::Data{};
         if (scdSlot.present && !scdWasPresent) scdSinceMs = now;
@@ -308,6 +313,20 @@ static void taskBody(void*) {
                          rad.dynamicUrh);
         }
 
+        // Трубка: плата отвечает, а импульсов 15 минут нет — трубка не считает,
+        // и тревога не сработала бы. Одно сообщение при отказе и одно при возврате.
+        if (radSlot.present) {
+            const radiation::TubeEvent te = tube.update(now, rad.pulses);
+            if (te == radiation::TubeEvent::Failed) {
+                alerts::post("%s", t("⚠️ Счётчик Гейгера: 15 минут ни одного импульса. Трубка или её питание "
+                                     "неисправны — радиационная тревога не сработает. Проверь RadSens.",
+                                     "⚠️ Geiger counter: no pulses for 15 minutes. The tube or its high voltage "
+                                     "has failed, so the radiation alarm cannot fire. Check the RadSens."));
+            } else if (te == radiation::TubeEvent::Recovered) {
+                alerts::post("%s", t("✅ Счётчик Гейгера снова считает импульсы", "✅ Geiger counter is counting again"));
+            }
+        }
+
         // --- Оценка воздуха ---
         air_quality::Readings air;
         air.co2Ppm = scd.co2Ppm;
@@ -319,7 +338,16 @@ static void taskBody(void*) {
         const air_quality::Result result = air_quality::evaluate(air);
 
         const threshold_alert::Event co2Ev = co2Alert.update(now, air.co2Ppm);
-        if (co2Ev == threshold_alert::Event::Started) {
+        // Воздух на улице (OpenWeatherMap, раз в час): в смог проветривать коротко.
+        const state::Snapshot prev = state::get();
+        const bool smog = prev.outdoor.valid && (prev.outdoor.pm25 > 35.0f || prev.outdoor.aqi >= 4);
+        if (co2Ev == threshold_alert::Event::Started && smog) {
+            alerts::info(t("⚠️ CO₂ %.0f ppm уже 5 минут. На улице грязно (PM2.5 %.0f мкг/м³): "
+                           "проветри коротко, 3–5 минут.",
+                           "⚠️ CO₂ %.0f ppm for 5 minutes. The outdoor air is dirty (PM2.5 %.0f µg/m³): "
+                           "air the room briefly, 3–5 minutes."),
+                         air.co2Ppm, prev.outdoor.pm25);
+        } else if (co2Ev == threshold_alert::Event::Started) {
             alerts::info(t("⚠️ CO₂ %.0f ppm уже 5 минут. Проветрить.", "⚠️ CO₂ %.0f ppm for 5 minutes. Air the room."),
                          air.co2Ppm);
         } else if (co2Ev == threshold_alert::Event::Cleared) {
@@ -333,6 +361,14 @@ static void taskBody(void*) {
         } else if (pmEv == threshold_alert::Event::Cleared) {
             alerts::info(t("✅ Пыль в норме: PM2.5 %.0f мкг/м³", "✅ Dust is normal: PM2.5 %.0f µg/m³"), air.pm25);
         }
+        // Проветривание: подсказать, когда закрыть окно.
+        if (airingWatch.update(now, air.co2Ppm, air.temperatureC) == airing::Event::CanClose) {
+            closeHintUntilMs = now + 10UL * 60UL * 1000UL;
+            alerts::info(t("🪟 Можно закрывать окно: CO₂ %.0f ppm, комната остыла на %.1f °C",
+                           "🪟 You can close the window: CO₂ %.0f ppm, the room cooled by %.1f °C"),
+                         air.co2Ppm, airingWatch.tempDrop());
+        }
+        if (closeHintUntilMs != 0 && static_cast<int32_t>(now - closeHintUntilMs) >= 0) closeHintUntilMs = 0;
         power.update(now);
 
         state::modify([&](state::Snapshot& s) {
@@ -345,6 +381,8 @@ static void taskBody(void*) {
             s.radBaseline = baseline.value();
             s.radThreshold = threshold;
             s.radAlarm = alarm.active();
+            s.radTubeOk = !radSlot.present || tube.ok();
+            s.closeWindowHint = closeHintUntilMs != 0;
             s.hasScd40 = scdSlot.present;
             s.hasSgp41 = sgpSlot.present;
             s.hasSps30 = spsSlot.present;

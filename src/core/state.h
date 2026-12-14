@@ -56,6 +56,9 @@ struct Snapshot {
     float radBaseline = NAN;       // собственный фон за сутки (NAN первый час)
     float radThreshold = NAN;      // текущий порог тревоги
     bool radAlarm = false;
+    bool closeWindowHint = false;  // «можно закрывать окно» (10 минут после подсказки)
+    bool radTubeOk = true;
+    float rtcDriftSPerDay = NAN;   // уход DS3231 за сутки, с (+ спешит), NAN — ещё не измерен         // трубка даёт импульсы (15 мин тишины = отказ)
 
     // --- Какие модули ответили при последней попытке ---
     bool hasScd40 = false;
@@ -86,6 +89,7 @@ struct Snapshot {
     bool timeSynced = false;       // время получено из интернета
     net_data::Weather weather;
     net_data::Forecast forecast;   // прогноз: сутки по 3 часа и 4 дня
+    net_data::OutdoorAir outdoor;  // воздух на улице (раз в час)
     net_data::Currency currency;
     net_data::Crypto crypto;
     uint32_t weatherAtMs = 0;      // millis() последнего удачного обновления, 0 = не было

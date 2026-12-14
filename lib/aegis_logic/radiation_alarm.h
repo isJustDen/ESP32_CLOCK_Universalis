@@ -107,4 +107,28 @@ private:
     uint32_t collectedMs_ = 0;
 };
 
+// Живость трубки. Плата RadSens отвечает по I2C, даже если трубка
+// перестала считать (обрыв, нет высокого напряжения) — тогда на экране
+// низкий фон, а тревога молчит. Естественный фон даёт трубке СБМ-20
+// импульсы каждую минуту, поэтому 15 минут без единого импульса
+// почти наверняка означают отказ.
+enum class TubeEvent { None, Failed, Recovered };
+
+class TubeWatch {
+public:
+    explicit TubeWatch(uint32_t silenceMs = 15UL * 60UL * 1000UL) : silenceMs_(silenceMs) {}
+
+    // pulses — сколько импульсов пришло с прошлого вызова.
+    // Первый вызов только запоминает время.
+    TubeEvent update(uint32_t nowMs, uint32_t pulses);
+
+    bool ok() const { return ok_; }
+
+private:
+    uint32_t silenceMs_;
+    uint32_t lastPulseMs_ = 0;
+    bool started_ = false;
+    bool ok_ = true;
+};
+
 }  // namespace radiation

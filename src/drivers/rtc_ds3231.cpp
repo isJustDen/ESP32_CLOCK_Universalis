@@ -151,6 +151,15 @@ bool saveSystemTime() {
     return true;
 }
 
+bool readUnix(int64_t& out) {
+    if (!present || !valid) return false;
+    uint8_t r[7];
+    if (!readRegs(REG_TIME, r, sizeof(r))) return false;
+    out = static_cast<int64_t>(daysFromCivil(2000 + fromBcd(r[6]), fromBcd(r[5] & 0x1F), fromBcd(r[4] & 0x3F))) * 86400 +
+          fromBcd(r[2] & 0x3F) * 3600 + fromBcd(r[1] & 0x7F) * 60 + fromBcd(r[0] & 0x7F);
+    return out >= MIN_VALID_UNIX;
+}
+
 float temperature() {
     uint8_t r[2];
     if (!present || !readRegs(REG_TEMP, r, 2)) {

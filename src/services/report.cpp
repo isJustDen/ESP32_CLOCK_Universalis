@@ -69,6 +69,10 @@ void radiation(const state::Snapshot& s, char* out, size_t size) {
         s.radAlarm ? t("☢️ ТРЕВОГА.", "☢️ ALARM.") : "☢️", val(a, 16, "%.1f", s.radDynamic));
     add(out, size, t("Свой фон %s, порог тревоги %s мкР/ч\n", "Background %s, alarm threshold %s µR/h\n"),
         val(b, 16, "%.1f", s.radBaseline), val(c, 16, "%.1f", s.radThreshold));
+    if (!s.radTubeOk) {
+        add(out, size, "%s", t("⚠️ Трубка 15 минут не даёт импульсов: счётчик неисправен\n",
+                               "⚠️ No tube pulses for 15 minutes: the counter is faulty\n"));
+    }
     if (isnan(s.radBaseline)) {
         add(out, size, "%s", t("(свой фон набирается первый час после включения)\n",
                                "(background is learned during the first hour after power-on)\n"));

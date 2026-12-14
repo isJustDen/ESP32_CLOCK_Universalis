@@ -73,6 +73,8 @@ bool parseWeather(const char* json, size_t len, Weather& out, const char** error
     w.sunrise = doc["sys"]["sunrise"] | (int64_t)0;
     w.sunset = doc["sys"]["sunset"] | (int64_t)0;
     w.tzOffsetSec = doc["timezone"] | 0;
+    w.lat = num(doc["coord"]["lat"]);
+    w.lon = num(doc["coord"]["lon"]);
     w.valid = true;
     out = w;
     return true;
@@ -80,6 +82,25 @@ bool parseWeather(const char* json, size_t len, Weather& out, const char** error
 
 // Пример (сокращён): {"list":[{"dt":1765591200,"main":{"temp":-12.3},"pop":0.2}, ...],
 //                     "city":{"timezone":18000}}
+bool parseAirPollution(const char* json, size_t len, OutdoorAir& out, const char** error) {
+    out = OutdoorAir{};
+    JsonDocument doc;
+    if (deserializeJson(doc, json, len)) {
+        setError(error, "воздух на улице: ответ не JSON");
+        return false;
+    }
+    JsonObjectConst item = doc["list"][0];
+    if (item.isNull() || !item["main"]["aqi"].is<int>()) {
+        setError(error, doc["message"] | "воздух на улице: нет list[0].main.aqi");
+        return false;
+    }
+    out.aqi = item["main"]["aqi"] | 0;
+    out.pm25 = num(item["components"]["pm2_5"]);
+    out.pm10 = num(item["components"]["pm10"]);
+    out.valid = out.aqi >= 1 && out.aqi <= 5;
+    return out.valid;
+}
+
 bool parseForecast(const char* json, size_t len, Forecast& out, const char** error) {
     // Фильтр: из ~16 КБ ответа берём только нужные поля.
     JsonDocument filter;

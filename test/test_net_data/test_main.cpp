@@ -190,6 +190,20 @@ static void test_forecast_error() {
     TEST_ASSERT_EQUAL_STRING("Invalid API key", err);
 }
 
+static void test_air_pollution() {
+    const char* json =
+        "{\"coord\":{\"lon\":76.9,\"lat\":43.2},\"list\":[{\"main\":{\"aqi\":4},"
+        "\"components\":{\"co\":700,\"pm2_5\":58.3,\"pm10\":71.0},\"dt\":1797267600}]}";
+    OutdoorAir a;
+    TEST_ASSERT_TRUE(parseAirPollution(json, strlen(json), a));
+    TEST_ASSERT_EQUAL(4, a.aqi);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 58.3f, a.pm25);
+    const char* bad = "{\"cod\":401,\"message\":\"Invalid API key\"}";
+    const char* err = nullptr;
+    TEST_ASSERT_FALSE(parseAirPollution(bad, strlen(bad), a, &err));
+    TEST_ASSERT_EQUAL_STRING("Invalid API key", err);
+}
+
 static int runAll() {
     UNITY_BEGIN();
     RUN_TEST(test_weather_ok);
@@ -207,6 +221,7 @@ static int runAll() {
     RUN_TEST(test_pressure);
     RUN_TEST(test_forecast_days);
     RUN_TEST(test_forecast_error);
+    RUN_TEST(test_air_pollution);
     return UNITY_END();
 }
 

@@ -9,6 +9,7 @@ namespace radsens {
 
 static CG_RadSens sensor(RS_DEFAULT_I2C_ADDRESS);
 static bool started = false;
+static uint32_t lastTotal = 0;  // библиотека копит импульсы в сумму, мы берём разницу
 
 // Ожидаемый идентификатор чипа RadSens.
 static constexpr uint8_t CHIP_ID = 0x7D;
@@ -38,6 +39,9 @@ bool read(Data& out) {
     // 0 = ошибка чтения в библиотеке (см. «Почему так» в radsens.h).
     out.dynamicUrh = dyn > 0.0f ? dyn : NAN;
     out.staticUrh = stat > 0.0f ? stat : NAN;
+    const uint32_t total = sensor.getNumberOfPulses();
+    out.pulses = total - lastTotal;
+    lastTotal = total;
     return !isnan(out.dynamicUrh);
 }
 

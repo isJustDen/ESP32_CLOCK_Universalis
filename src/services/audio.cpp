@@ -4,6 +4,8 @@
 
 #include <Arduino.h>
 #include <Audio.h>  // ESP32-audioI2S
+#include <LittleFS.h>
+#include <math.h>
 #include <WiFi.h>
 #include <driver/gpio.h>
 #include <driver/i2s_std.h>
@@ -26,7 +28,7 @@ namespace ex = pins::expander;
 using state::SoundMode;
 
 // --- Команды из других задач ------------------------------------------------------------
-enum class CmdType : uint8_t { Play, Stop, Next, Volume, VolumeTemp, Listen, Answer, AnswerDone };
+enum class CmdType : uint8_t { Play, Stop, Next, Volume, VolumeTemp, Listen, Answer, AnswerDone, Beep };
 
 struct Cmd {
     CmdType type;
@@ -57,6 +59,7 @@ void setVolumeTemporary(int volume) { send(CmdType::VolumeTemp, volume); }
 void listen() { send(CmdType::Listen); }
 void playAnswer(const char* url) { send(CmdType::Answer, 0, url); }
 void answerDone() { send(CmdType::AnswerDone); }
+void beep() { send(CmdType::Beep); }
 
 // --- Станции ------------------------------------------------------------------------------
 static audio_dsp::Station s_stations[audio_dsp::MAX_STATIONS];
@@ -379,6 +382,67 @@ static void finishAnswer() {
     }
 }
 
+// --- Сигнал: три коротких «пи» без интернета -------------------------------------------
+// Звук — WAV в LittleFS: создаём при первом сигнале (16 кГц, моно, 16 бит,
+// 3 x 0,15 с тона 1 кГц с паузами — около 30 КБ). Играем тем же путём,
+// что ответ голоса (режим Speaking), поэтому радио после сигнала вернётся.
+static constexpr const char* BEEP_PATH = "/beep.wav";
+
+static bool makeBeepFile() {
+    if (!LittleFS.begin(true)) return false;  // уже смонтирована историей — просто true
+    if (LittleFS.exists(BEEP_PATH)) return true;
+    constexpr uint32_t RATE = 16000;
+    constexpr uint32_t SAMPLES = RATE * 9 / 10;  // 0,9 с
+    File f = LittleFS.open(BEEP_PATH, "w");
+    if (!f) return false;
+    auto put32 = [&](uint32_t v) { f.write(reinterpret_cast<const uint8_t*>(&v), 4); };
+    auto put16 = [&](uint16_t v) { f.write(reinterpret_cast<const uint8_t*>(&v), 2); };
+    f.write(reinterpret_cast<const uint8_t*>("RIFF"), 4);
+    put32(36 + SAMPLES * 2);
+    f.write(reinterpret_cast<const uint8_t*>("WAVEfmt "), 8);
+    put32(16);
+    put16(1);  // PCM
+    put16(1);  // моно
+    put32(RATE);
+    put32(RATE * 2);
+    put16(2);
+    put16(16);
+    f.write(reinterpret_cast<const uint8_t*>("data"), 4);
+    put32(SAMPLES * 2);
+    int16_t buf[256];
+    for (uint32_t i = 0; i < SAMPLES; i += 256) {
+        for (uint32_t k = 0; k < 256; ++k) {
+            const uint32_t n = i + k;
+            const uint32_t inPart = n % (RATE * 3 / 10);  // «пи» 0,15 с + пауза 0,15 с
+            const bool on = n < SAMPLES && inPart < RATE * 15 / 100;
+            buf[k] = on ? static_cast<int16_t>(12000.0f * sinf(2.0f * static_cast<float>(M_PI) * 1000.0f * n / RATE)) : 0;
+        }
+        const uint32_t left = SAMPLES - i;
+        f.write(reinterpret_cast<const uint8_t*>(buf), (left < 256 ? left : 256) * 2);
+    }
+    f.close();
+    Serial.println("Звук: файл сигнала создан");
+    return true;
+}
+
+static void playBeep() {
+    // Голос важнее: пока слушаем или отвечаем, сигнал пропускаем.
+    if (s_mode != SoundMode::Idle && s_mode != SoundMode::Radio) return;
+    if (!makeBeepFile()) {
+        Serial.println("Звук: нет файловой системы для сигнала");
+        return;
+    }
+    const bool wasRadio = s_mode == SoundMode::Radio;
+    if (wasRadio) s_audio->stopSong();
+    if (s_audio->connecttoFS(LittleFS, BEEP_PATH)) {
+        s_resumeRadio = wasRadio;
+        s_eof = false;
+        setMode(SoundMode::Speaking);
+    } else if (wasRadio) {
+        playStation(s_station);
+    }
+}
+
 static void handle(const Cmd& c) {
     // Пока идёт голосовой вопрос, команды радио не перебивают ответ:
     // они меняют то, что включится после него («включи радио» — сначала
@@ -431,6 +495,9 @@ static void handle(const Cmd& c) {
             if (s_mode != SoundMode::Speaking) {
                 finishAnswer();
             }
+            break;
+        case CmdType::Beep:
+            playBeep();
             break;
     }
 }

@@ -12,6 +12,7 @@
 #include "core/alerts.h"
 #include "core/i18n.h"
 #include "core/state.h"
+#include "services/audio.h"
 
 namespace reminders {
 
@@ -94,6 +95,7 @@ bool remove(int index) {
 static void fire(const Item& it) {
     Serial.println("Напоминание: сработало");  // текст в лог не пишем: он личный
     alerts::post("🔔 %s", it.text);
+    audio::beep();
     state::modify([&](state::Snapshot& s) {
         snprintf(s.reminderText, sizeof(s.reminderText), "%s", it.text);
         s.reminderSeq++;

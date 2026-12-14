@@ -68,8 +68,8 @@ static void taskBody(void*) {
             display::setBrightness(static_cast<uint8_t>(briFrom));
             Serial.printf("Будильник: %02d:%02d, станция %d\n", t.tm_hour, t.tm_min, station);
             if (!s.wifiConnected) {
-                alerts::post("%s", i18n::t("⏰ Будильник: нет интернета, радио не заиграет",
-                                           "⏰ Alarm: no internet, the radio will not play"));
+                alerts::post("%s", i18n::t("⏰ Будильник: нет интернета, вместо радио будет сигнал",
+                                           "⏰ Alarm: no internet, a beep instead of the radio"));
             }
             continue;
         }
@@ -87,6 +87,18 @@ static void taskBody(void*) {
                           touched ? "энкодер" : s_stopRequested ? "команда" : "прошёл час");
             continue;
         }
+        // Радио не заиграло за 20 с (нет интернета, станция молчит) —
+        // будим сигналом: обычная громкость, «пи-пи-пи» каждые 5 с.
+        if (elapsed > 20000 && s.sound == state::SoundMode::Idle) {
+            if (lastVol != targetVol) {
+                lastVol = targetVol;
+                audio::setVolumeTemporary(targetVol);
+            }
+            if ((elapsed / 1000) % 5 == 0) audio::beep();
+            display::setBrightness(static_cast<uint8_t>(alarm_clock::ramp(briFrom, briTo, elapsed)));
+            continue;
+        }
+        if (s.sound == state::SoundMode::Speaking) continue;  // идёт сигнал — громкость не трогаем
         const int vol = alarm_clock::ramp(1, targetVol, elapsed);
         if (vol != lastVol) {
             lastVol = vol;

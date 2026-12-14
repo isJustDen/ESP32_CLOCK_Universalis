@@ -100,6 +100,8 @@ struct Snapshot {
     char streamTitle[64] = "";     // что сейчас играет (если станция сообщает)
     int volume = 10;               // 0..21
     char voiceHeard[96] = "";      // последняя распознанная фраза
+    char reminderText[64] = "";    // последнее сработавшее напоминание (services/reminders)
+    uint32_t reminderSeq = 0;      // +1 при каждой сработке: экран показывает новое
     char voiceReply[160] = "";     // последний ответ (или ошибка голоса)
 };
 

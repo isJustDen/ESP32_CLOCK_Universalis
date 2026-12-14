@@ -173,7 +173,49 @@ static void updateDim() {
     }
     if (alarm_radio::ringing()) lvgl_port::poke();
     const bool want = dimAfterMs > 0 && millis() - lvgl_port::lastTouchMs() >= dimAfterMs;
-    if (want != display::dimmed()) display::setDimmed(want, dimLevel);
+    if (want != display::dimmed()) {
+        display::setDimmed(want, dimLevel);
+        // Притушили — вернуться на главную (часы), если окна закрыты:
+        // на столе в покое должны быть видны время и воздух.
+        if (want && s_panelCount == 0 && s_page != 0) {
+            lv_tileview_set_tile_by_index(s_tv, 0, 0, LV_ANIM_OFF);
+            showPage(0);
+        }
+    }
+}
+
+// --- Сработало напоминание: текст на весь экран, касание убирает ------------------
+static uint32_t s_seenReminderSeq = 0;
+static lv_obj_t* s_reminderOverlay = nullptr;
+
+static void reminderTouchCb(lv_event_t*) {
+    lv_obj_delete_async(s_reminderOverlay);  // внутри события этого объекта
+    s_reminderOverlay = nullptr;
+}
+
+static void updateReminderOverlay(const state::Snapshot& s) {
+    if (s.reminderSeq == s_seenReminderSeq) return;
+    s_seenReminderSeq = s.reminderSeq;
+    lvgl_port::poke();  // разбудить притушенный экран
+    if (s_reminderOverlay != nullptr) lv_obj_delete(s_reminderOverlay);
+    lv_obj_t* o = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(o);
+    lv_obj_set_size(o, W, 320);
+    lv_obj_set_style_bg_color(o, theme::bg(), 0);
+    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+    lv_obj_set_clickable(o, true);
+    lv_obj_add_event_cb(o, reminderTouchCb, LV_EVENT_CLICKED, nullptr);
+    lv_obj_t* icon = theme::label(o, &lv_font_montserrat_48, theme::accent(), LV_SYMBOL_BELL);
+    lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, 36);
+    lv_obj_t* txt = theme::label(o, fonts::large(), theme::text(), s.reminderText);
+    lv_obj_set_width(txt, 440);
+    lv_label_set_long_mode(txt, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_align(txt, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(txt, LV_ALIGN_CENTER, 0, 10);
+    lv_obj_t* hint = theme::label(o, fonts::small(), theme::muted(),
+                                  i18n::t("Коснись экрана, чтобы закрыть", "Touch the screen to close"));
+    lv_obj_align(hint, LV_ALIGN_BOTTOM_MID, 0, -24);
+    s_reminderOverlay = o;
 }
 
 static void tick(lv_timer_t*) {
@@ -200,6 +242,7 @@ static void tick(lv_timer_t*) {
     }
     updateBar();
     updateAlarmOverlay();
+    updateReminderOverlay(s);
     updateDim();
     for (Entry& en : s_entries) {
         if (en.fn != nullptr) en.fn();
@@ -210,6 +253,7 @@ static void buildAll() {
     for (Entry& en : s_entries) en = Entry{nullptr, nullptr};
     s_panelCount = 0;
     s_alarmOverlay = nullptr;  // слой сверху очищается ниже
+    s_reminderOverlay = nullptr;
     lv_obj_t* scr = lv_screen_active();
     lv_obj_clean(lv_layer_top());
     lv_obj_clean(scr);
@@ -304,6 +348,7 @@ void build() {
     i18n::refresh();
     buildAll();
     s_lastEncoder = state::get().encoderCount;
+    s_seenReminderSeq = state::get().reminderSeq;  // старые сработки не показывать
     lv_timer_create(tick, 500, nullptr);
     // Начальная яркость: настройка bri (ночной режим поправит сам).
     const int bri = settings::get().bri.toInt();

@@ -3,7 +3,7 @@
 // =============================================================================
 //  Слева — время и дата, справа — две карточки: воздух (цвет уровня, CO₂)
 //  и погода. Под датой две кнопки: «Спросить» (голосовой вопрос) и радио
-//  вкл/выкл — всё касанием, энкодер не нужен. Внизу строка событий: радио, голосовой вопрос, режим первой
+//  вкл/выкл, 🔔 — напоминания. Всё касанием, энкодер не нужен. Внизу строка событий: радио, голосовой вопрос, режим первой
 //  настройки Wi‑Fi (имя сети и пароль платы).
 // =============================================================================
 
@@ -100,6 +100,7 @@ static void refreshHome() {
 
 // Голосовой вопрос: как долгое нажатие энкодера или «Hey Jarvis».
 static void askCb(lv_event_t*) { audio::listen(); }
+static void remindersCb(lv_event_t*) { openReminders(); }
 
 // Радио: играет — выключить, молчит — последняя станция.
 static void radioCb(lv_event_t*) {
@@ -147,6 +148,8 @@ void buildHome(lv_obj_t* tile) {
     lv_obj_align(ask, LV_ALIGN_TOP_LEFT, 16, 168);
     H.radioBtn = theme::button(tile, LV_SYMBOL_PLAY "  " LV_SYMBOL_AUDIO, radioCb, nullptr, false);
     lv_obj_align_to(H.radioBtn, ask, LV_ALIGN_OUT_RIGHT_MID, 10, 0);
+    lv_obj_t* rem = theme::button(tile, LV_SYMBOL_BELL, remindersCb, nullptr, false);
+    lv_obj_align_to(rem, H.radioBtn, LV_ALIGN_OUT_RIGHT_MID, 10, 0);
 
     H.status = theme::label(tile, fonts::small(), theme::muted(), "");
     lv_obj_set_width(H.status, 456);

@@ -19,9 +19,11 @@
 #include "services/audio.h"
 #include "services/camera.h"
 #include "services/net_task.h"
+#include "services/reminders.h"
 #include "services/report.h"
 #include "alarm_clock.h"
 #include "night.h"
+#include "reminder.h"
 #include "telegram_data.h"
 
 namespace telegram_task {
@@ -108,6 +110,53 @@ static void alarmCommand(const char* arg, char* reply, size_t size) {
                  *arg != '\0' && !alarm_clock_valid(cfg)
                      ? t(" ⚠️ Время не понял, нужно вида 7:00.", " ⚠️ Could not read the time, use 7:00.")
                      : "");
+    }
+}
+
+// /remind — список, /remind 18:30 текст, /remind 30m текст, /remind del 2.
+static void remindCommand(const char* arg, char* reply, size_t size) {
+    const time_t now = time(nullptr);
+    if (now < MIN_VALID_TIME) {
+        snprintf(reply, size, "%s", i18n::t("Время ещё не известно, напоминания пока не работают",
+                                            "The time is not known yet, reminders do not work"));
+        return;
+    }
+    if (strncmp(arg, "del ", 4) == 0) {
+        const int n = atoi(arg + 4);
+        snprintf(reply, size, "%s", reminders::remove(n - 1) ? i18n::t("🗑 Удалено", "🗑 Deleted")
+                                                              : i18n::t("Нет такого номера", "No such number"));
+        return;
+    }
+    if (*arg != '\0') {
+        struct tm lt;
+        localtime_r(&now, &lt);
+        const char* text = "";
+        const int64_t when = reminder::parse(arg, now, lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec, &text);
+        if (when == 0) {
+            snprintf(reply, size, "%s", i18n::t("Не понял время. Примеры: /remind 18:30 духовка, /remind 30m чай",
+                                                "Could not read the time. Examples: /remind 18:30 oven, /remind 30m tea"));
+            return;
+        }
+        if (!reminders::add(static_cast<uint32_t>(when), text)) {
+            snprintf(reply, size, "%s", i18n::t("Не добавил: уже 8 напоминаний. Удалить: /remind del 1",
+                                                "Not added: 8 reminders already. Delete: /remind del 1"));
+            return;
+        }
+    }
+    reminders::Item items[reminders::MAX];
+    const int n = reminders::list(items, reminders::MAX);
+    size_t used = snprintf(reply, size, "%s", n == 0 ? i18n::t("🔔 Напоминаний нет. Поставить: /remind 18:30 текст",
+                                                             "🔔 No reminders. Add: /remind 18:30 text")
+                                                     : i18n::t("🔔 Напоминания:\n", "🔔 Reminders:\n"));
+    for (int i = 0; i < n && used < size; ++i) {
+        const time_t w = items[i].when;
+        struct tm lt;
+        localtime_r(&w, &lt);
+        used += snprintf(reply + used, size - used, "%d. %02d.%02d %02d:%02d — %s\n", i + 1, lt.tm_mday,
+                         lt.tm_mon + 1, lt.tm_hour, lt.tm_min, items[i].text);
+    }
+    if (n > 0 && used < size) {
+        snprintf(reply + used, size - used, "%s", i18n::t("Удалить: /remind del 1", "Delete: /remind del 1"));
     }
 }
 
@@ -318,6 +367,8 @@ static void handleCommand(const String& token, int64_t chatId, const char* text)
         snprintf(reply, sizeof(reply), "%s", err);
     } else if (strcmp(cmd, "alarm") == 0) {
         alarmCommand(argOf(text), reply, sizeof(reply));
+    } else if (strcmp(cmd, "remind") == 0) {
+        remindCommand(argOf(text), reply, sizeof(reply));
     } else if (strcmp(cmd, "mute") == 0) {
         muteCommand(argOf(text), reply, sizeof(reply));
     } else if (strcmp(cmd, "calibrate") == 0) {
@@ -357,6 +408,7 @@ static void handleCommand(const String& token, int64_t chatId, const char* text)
                  "/vol — volume 0..21, e.g. /vol 12\n"
                  "/photo — camera snapshot (if the camera is allowed)\n"
                  "/alarm — radio alarm: /alarm 7:00, /alarm off, /alarm stop\n"
+                 "/remind — reminder: /remind 18:30 oven, /remind 30m tea\n"
                  "/mute — do not disturb: /mute 8h, /mute off\n"
                  "/calibrate — CO₂ calibration in fresh air\n"
                  "/lang — language: /lang ru, /lang en\n"
@@ -373,6 +425,7 @@ static void handleCommand(const String& token, int64_t chatId, const char* text)
                  "/vol — громкость 0..21, например /vol 12\n"
                  "/photo — снимок с камеры (если камера разрешена)\n"
                  "/alarm — будильник с радио: /alarm 7:00, /alarm off, /alarm stop\n"
+                 "/remind — напоминание: /remind 18:30 духовка, /remind 30m чай\n"
                  "/mute — не беспокоить: /mute 8h, /mute off\n"
                  "/calibrate — калибровка CO₂ на свежем воздухе\n"
                  "/lang — язык: /lang ru, /lang en\n"

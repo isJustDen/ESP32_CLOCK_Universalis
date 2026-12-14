@@ -60,6 +60,7 @@
 #include "services/telegram_task.h"
 #include "services/voice.h"
 #include "services/web_server.h"
+#include "services/reminders.h"
 #include "ui/lvgl_port.h"
 #include "ui/app.h"
 
@@ -99,6 +100,7 @@ void setup() {
     cam_stream::start();
     history_log::start();  // история за неделю для графиков
     led_strip::start();    // лента: цвет воздуха, мигает при радиации
+    reminders::start();    // напоминания (/remind, Главная → 🔔)
     alarm_radio::start();  // будильник с радио
 
     if (!display::begin()) {

@@ -25,5 +25,6 @@ void buildSettings(lv_obj_t* tile);
 // Окна из настроек (pages/settings_*.cpp).
 void openWifi();
 void openTime();
+void openReminders();  // pages/reminders.cpp, кнопка на главной
 
 }  // namespace pages

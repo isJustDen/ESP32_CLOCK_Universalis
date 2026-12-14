@@ -609,7 +609,8 @@ static void handleHistoryPage() {
     h += t("<h1>История показаний</h1>"
            "<form class='inline'><button type='button' onclick='load(24)'>Сутки</button>"
            "<button type='button' onclick='load(72)'>3 дня</button>"
-           "<button type='button' onclick='load(168)'>Неделя</button></form>"
+           "<button type='button' onclick='load(168)'>Неделя</button>"
+           " <a href='/history.csv'>Скачать таблицей (CSV, неделя)</a></form>"
            "<div id='c'>Загружаю...</div>"
            "<script>const L={none:'Истории пока нет: точка пишется раз в 5 минут, нужно точное время.',"
            "fail:'Не загрузилось',loc:'ru-RU'};"
@@ -619,7 +620,8 @@ static void handleHistoryPage() {
            "<h1>Sensor history</h1>"
            "<form class='inline'><button type='button' onclick='load(24)'>Day</button>"
            "<button type='button' onclick='load(72)'>3 days</button>"
-           "<button type='button' onclick='load(168)'>Week</button></form>"
+           "<button type='button' onclick='load(168)'>Week</button>"
+           " <a href='/history.csv'>Download as a table (CSV, week)</a></form>"
            "<div id='c'>Loading...</div>"
            "<script>const L={none:'No history yet: a point is saved every 5 minutes once the time is set.',"
            "fail:'Failed to load',loc:'en-GB'};"
@@ -652,6 +654,12 @@ static void handleHistoryPage() {
            ".catch(()=>document.getElementById('c').textContent=L.fail)}"
            "load(24);</script></body></html>");
     s_server.send(200, "text/html; charset=utf-8", h);
+}
+
+static void handleHistoryCsv() {
+    uint32_t hours = s_server.hasArg("h") ? s_server.arg("h").toInt() : 168;
+    if (hours < 1 || hours > 168) hours = 168;
+    history_log::sendCsv(s_server, hours, !i18n::en());
 }
 
 static void handleHistoryApi() {
@@ -755,6 +763,7 @@ static void taskBody(void*) {
     s_server.on("/wake", HTTP_GET, handleWakeGet);
     s_server.on("/history", HTTP_GET, handleHistoryPage);
     s_server.on("/api/history", HTTP_GET, handleHistoryApi);
+    s_server.on("/history.csv", HTTP_GET, handleHistoryCsv);
     s_server.on("/update", HTTP_GET, handleUpdateGet);
     s_server.on("/update", HTTP_POST, handleUpdatePost, handleUpdateUpload);
     s_server.on("/wake", HTTP_POST, handleWakePost, handleWakeUpload);

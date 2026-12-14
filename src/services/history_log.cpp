@@ -156,6 +156,71 @@ size_t series(history::Metric metric, uint32_t hours, float* out, size_t count) 
     return filled;
 }
 
+// Копия точек за последние hours часов (в PSRAM, освободить heap_caps_free).
+// Копируем под мьютексом, чтобы не держать его, пока данные медленно уходят
+// по Wi-Fi. n = 0 — точек нет (указатель всё равно надо освободить).
+static history::Point* copyWindow(uint32_t hours, size_t& n) {
+    n = 0;
+    if (s_ring == nullptr) return nullptr;
+    const uint32_t now = static_cast<uint32_t>(time(nullptr));
+    const uint32_t from = now - hours * 3600;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    size_t first = 0;
+    while (first < s_ring->size() && s_ring->at(first).time < from) ++first;
+    n = s_ring->size() - first;
+    history::Point* pts =
+        static_cast<history::Point*>(heap_caps_malloc((n ? n : 1) * sizeof(history::Point), MALLOC_CAP_SPIRAM));
+    if (pts != nullptr) {
+        for (size_t i = 0; i < n; ++i) pts[i] = s_ring->at(first + i);
+    } else {
+        n = 0;
+    }
+    xSemaphoreGive(s_mutex);
+    return pts;
+}
+
+void sendCsv(WebServer& server, uint32_t hours, bool russian) {
+    // Excel с русскими настройками ждёт «;» между столбцами и запятую в
+    // дробях, с английскими — «,» и точку. BOM — чтобы Excel понял UTF-8.
+    const char sep = russian ? ';' : ',';
+    server.sendHeader("Content-Disposition", "attachment; filename=\"aegisdesk_history.csv\"");
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "text/csv; charset=utf-8", "");
+    String chunk = "\xEF\xBB\xBF";
+    chunk += russian ? "Время;CO2 ppm;PM2.5 мкг/м3;Температура °C;Влажность %;VOC;Радиация мкР/ч\r\n"
+                     : "Time,CO2 ppm,PM2.5 ug/m3,Temperature C,Humidity %,VOC,Radiation uR/h\r\n";
+    size_t n = 0;
+    history::Point* pts = copyWindow(hours, n);
+    for (size_t i = 0; i < n; ++i) {
+        const time_t t = pts[i].time;
+        struct tm lt;
+        localtime_r(&t, &lt);  // время по поясу из настроек
+        char line[128];
+        int len = snprintf(line, sizeof(line), "%04d-%02d-%02d %02d:%02d", lt.tm_year + 1900, lt.tm_mon + 1,
+                           lt.tm_mday, lt.tm_hour, lt.tm_min);
+        for (int m = 0; m < history::METRIC_COUNT && len < (int)sizeof(line); ++m) {
+            line[len++] = sep;
+            const int16_t v = pts[i].value[m];
+            if (v == history::NONE) continue;  // пустая ячейка
+            const int dec = history::scale(history::Metric(m)) > 1 ? 1 : 0;
+            len += snprintf(line + len, sizeof(line) - len, "%.*f", dec, history::decode(v, history::Metric(m)));
+            if (russian && dec) {
+                char* dot = strrchr(line, '.');
+                if (dot != nullptr) *dot = ',';
+            }
+        }
+        chunk += line;
+        chunk += "\r\n";
+        if (chunk.length() > 1000) {
+            server.sendContent(chunk);
+            chunk = "";
+        }
+    }
+    server.sendContent(chunk);
+    server.sendContent("");
+    heap_caps_free(pts);
+}
+
 void sendJson(WebServer& server, uint32_t hours) {
     server.setContentLength(CONTENT_LENGTH_UNKNOWN);
     server.send(200, "application/json; charset=utf-8", "");
@@ -164,20 +229,8 @@ void sendJson(WebServer& server, uint32_t hours) {
         server.sendContent("");
         return;
     }
-    // Копия нужного куска под мьютексом (до 32 КБ в PSRAM), чтобы не держать
-    // мьютекс, пока данные медленно уходят по Wi-Fi.
-    const uint32_t now = static_cast<uint32_t>(time(nullptr));
-    const uint32_t from = now - hours * 3600;
-    xSemaphoreTake(s_mutex, portMAX_DELAY);
-    size_t first = 0;
-    while (first < s_ring->size() && s_ring->at(first).time < from) ++first;
-    const size_t n = s_ring->size() - first;
-    history::Point* pts =
-        static_cast<history::Point*>(heap_caps_malloc((n ? n : 1) * sizeof(history::Point), MALLOC_CAP_SPIRAM));
-    if (pts != nullptr) {
-        for (size_t i = 0; i < n; ++i) pts[i] = s_ring->at(first + i);
-    }
-    xSemaphoreGive(s_mutex);
+    size_t n = 0;
+    history::Point* pts = copyWindow(hours, n);
     if (pts == nullptr || n == 0) {
         server.sendContent("{\"t0\":0,\"step\":300,\"n\":0}");
         server.sendContent("");

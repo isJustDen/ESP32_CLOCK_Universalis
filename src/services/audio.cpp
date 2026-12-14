@@ -97,6 +97,16 @@ void stationName(int index, char* out, size_t size) {
     xSemaphoreGive(s_stationsMutex);
 }
 
+void stationUrl(int index, char* out, size_t size) {
+    out[0] = '\0';
+    if (s_stationsMutex == nullptr) return;
+    xSemaphoreTake(s_stationsMutex, portMAX_DELAY);
+    if (index >= 0 && index < s_stationCount) {
+        snprintf(out, size, "%s", s_stations[index].url);
+    }
+    xSemaphoreGive(s_stationsMutex);
+}
+
 // --- Плеер ----------------------------------------------------------------------------------
 static Audio* s_audio = nullptr;
 static SoundMode s_mode = SoundMode::Idle;

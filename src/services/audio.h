@@ -78,4 +78,7 @@ int stationCount();
 // Имя станции; пустая строка, если номера нет.
 void stationName(int index, char* out, size_t size);
 
+// Адрес потока станции (для экрана «Мои станции»: пересобрать список).
+void stationUrl(int index, char* out, size_t size);
+
 }  // namespace audio

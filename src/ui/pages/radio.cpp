@@ -4,9 +4,16 @@
 //  Слева карточка «сейчас играет» с кнопками ◀ ■ ▶ и ползунком громкости,
 //  справа список станций: нажал — играет. Громкость сохраняется в
 //  настройки, когда палец отпустил ползунок (а не на каждом шаге).
+//  Внизу списка «Мои станции»: удалить станцию или добавить свою по адресу
+//  потока (экранная клавиатура). Список хранится в настройке radio
+//  («Имя|адрес;Имя|адрес»), её же можно править в вебе.
 // =============================================================================
 
+#include <Arduino.h>
 #include <stdint.h>
+
+#include "audio_dsp.h"
+#include "core/settings.h"
 
 #include "core/i18n.h"
 #include "core/state.h"
@@ -26,9 +33,130 @@ static struct {
     lv_obj_t* vol;
     lv_obj_t* volLabel;
     bool dragging;
+    int builtCount;      // сколько станций в списке на экране
+    lv_obj_t* name2;     // окно «Добавить»: поля имени и адреса
+    lv_obj_t* url2;
+    lv_obj_t* kb;
 } R;
 
+// --- Мои станции: собрать строку настройки и сохранить -----------------------------
+// skip — номер удаляемой станции (-1 — никого), extraName/extraUrl — новая.
+static void saveStations(int skip, const char* extraName, const char* extraUrl) {
+    String out;
+    char name[32], url[160];
+    for (int i = 0; i < audio::stationCount(); ++i) {
+        if (i == skip) continue;
+        audio::stationName(i, name, sizeof(name));
+        audio::stationUrl(i, url, sizeof(url));
+        if (out.length()) out += ';';
+        out += name;
+        out += '|';
+        out += url;
+    }
+    if (extraName != nullptr) {
+        if (out.length()) out += ';';
+        out += extraName;
+        out += '|';
+        out += extraUrl;
+    }
+    settings::set("radio", out);  // audio перечитает список, страница пересоберётся
+}
+
+static void deleteStationCb(lv_event_t* e) {
+    saveStations(static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e))), nullptr, nullptr);
+    app::closePanel();
+}
+
+static void focusCb(lv_event_t* e) {
+    lv_keyboard_set_textarea(R.kb, static_cast<lv_obj_t*>(lv_event_get_target(e)));
+}
+
+static void addStationCb(lv_event_t*) {
+    // «|» и «;» — разделители в настройке: в имени заменяем пробелом.
+    char name[32];
+    snprintf(name, sizeof(name), "%s", lv_textarea_get_text(R.name2));
+    for (char* c = name; *c; ++c) {
+        if (*c == '|' || *c == ';') *c = ' ';
+    }
+    const char* url = lv_textarea_get_text(R.url2);
+    const bool urlOk = (strncmp(url, "http://", 7) == 0 || strncmp(url, "https://", 8) == 0) &&
+                       strchr(url, ';') == nullptr && strchr(url, '|') == nullptr;
+    if (name[0] == '\0' || !urlOk || audio::stationCount() >= audio_dsp::MAX_STATIONS) {
+        lv_obj_set_style_border_color(urlOk ? R.name2 : R.url2, theme::bad(), 0);
+        lv_obj_set_style_border_width(urlOk ? R.name2 : R.url2, 2, 0);
+        return;
+    }
+    saveStations(-1, name, url);
+    app::closePanel();  // окно «Добавить»
+    app::closePanel();  // окно «Мои станции»
+}
+
+static lv_obj_t* field(lv_obj_t* parent, const char* hint, int maxLen) {
+    lv_obj_t* ta = lv_textarea_create(parent);
+    lv_textarea_set_one_line(ta, true);
+    lv_textarea_set_max_length(ta, maxLen);
+    lv_textarea_set_placeholder_text(ta, hint);
+    lv_obj_set_width(ta, 456);
+    lv_obj_set_style_text_font(ta, fonts::small(), 0);
+    lv_obj_set_style_bg_color(ta, theme::card(), 0);
+    lv_obj_add_event_cb(ta, focusCb, LV_EVENT_FOCUSED, nullptr);
+    return ta;
+}
+
+static void openAddStation(lv_event_t*) {
+    lv_obj_t* c = app::openPanel(t("Добавить станцию", "Add a station"));
+    if (c == nullptr) return;
+    R.name2 = field(c, t("Название", "Name"), 31);
+    R.url2 = field(c, t("Адрес потока: http://...", "Stream address: http://..."), 159);
+    lv_textarea_set_text(R.url2, "http://");
+    lv_obj_t* ok = theme::button(c, t(LV_SYMBOL_OK "  Сохранить", LV_SYMBOL_OK "  Save"), addStationCb);
+    lv_obj_set_width(ok, 456);
+    R.kb = lv_keyboard_create(lv_obj_get_parent(c));
+    lv_obj_set_size(R.kb, 480, 160);
+    lv_obj_align(R.kb, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_obj_set_style_text_font(R.kb, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_bg_color(R.kb, theme::bg(), 0);
+    lv_obj_set_style_bg_color(R.kb, theme::cardHi(), LV_PART_ITEMS);
+    lv_obj_set_style_text_color(R.kb, theme::text(), LV_PART_ITEMS);
+    lv_keyboard_set_textarea(R.kb, R.name2);
+    lv_obj_add_event_cb(R.kb, addStationCb, LV_EVENT_READY, nullptr);
+    lv_obj_add_state(R.name2, LV_STATE_FOCUSED);
+}
+
+static void openMyStations(lv_event_t*) {
+    lv_obj_t* c = app::openPanel(t("Мои станции", "My stations"));
+    if (c == nullptr) return;
+    const int n = audio::stationCount();
+    if (n < audio_dsp::MAX_STATIONS) {
+        lv_obj_t* add = theme::button(c, t(LV_SYMBOL_PLUS "  Добавить по адресу потока",
+                                           LV_SYMBOL_PLUS "  Add by stream address"), openAddStation);
+        lv_obj_set_width(add, 456);
+    }
+    for (int i = 0; i < n; ++i) {
+        lv_obj_t* row = theme::cardBox(c, 456, 52);
+        lv_obj_set_style_pad_ver(row, 4, 0);
+        char name[32];
+        audio::stationName(i, name, sizeof(name));
+        lv_obj_t* l = theme::label(row, fonts::small(), theme::text(), name);
+        lv_obj_set_width(l, 360);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_align(l, LV_ALIGN_LEFT_MID, 0, 0);
+        if (n > 1) {  // последнюю не удаляем: пустой список вернул бы встроенные
+            lv_obj_t* del = theme::button(row, LV_SYMBOL_TRASH, deleteStationCb,
+                                          reinterpret_cast<void*>(static_cast<intptr_t>(i)), false);
+            lv_obj_set_size(del, 48, 40);
+            lv_obj_set_style_min_height(del, 40, 0);
+            lv_obj_align(del, LV_ALIGN_RIGHT_MID, 0, 0);
+        }
+    }
+}
+
 static void refreshRadio() {
+    // Список станций поменялся (с экрана или в вебе) — пересобрать страницы.
+    if (audio::stationCount() != R.builtCount) {
+        app::requestRebuild();
+        return;
+    }
     const state::Snapshot s = state::get();
     if (s.radioIndex >= 0) {
         lv_label_set_text(R.name, s.radioName);
@@ -108,6 +236,10 @@ void buildRadio(lv_obj_t* tile) {
         lv_obj_t* sb = theme::button(list, name, stationCb, reinterpret_cast<void*>(static_cast<intptr_t>(i)), false);
         lv_obj_set_width(sb, 200);
     }
+    R.builtCount = audio::stationCount();
+    lv_obj_t* mine = theme::button(list, t(LV_SYMBOL_EDIT "  Мои станции", LV_SYMBOL_EDIT "  My stations"),
+                                   openMyStations, nullptr, false);
+    lv_obj_set_width(mine, 200);
     app::onRefresh(tile, refreshRadio);
 }
 

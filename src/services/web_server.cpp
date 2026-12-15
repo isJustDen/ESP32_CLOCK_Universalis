@@ -190,6 +190,26 @@ static bool sameOrigin() {
     return true;
 }
 
+// Клиент из той же домашней сети, что и часы (адрес в той же подсети, или
+// телефон подключён к точке доступа часов). Таким показания видны без пароля.
+// Из другой сети (проброс порта на роутере, интернет) адрес чужой — нужен
+// пароль. Только для просмотра: настройки, камера, обновление — всегда с паролем.
+static bool sameNetwork() {
+    const IPAddress client = s_server.client().remoteIP();
+    if (WiFi.softAPIP() != IPAddress(0, 0, 0, 0)) {
+        const IPAddress ap = WiFi.softAPIP();
+        const IPAddress mask = WiFi.softAPSubnetMask();
+        if ((static_cast<uint32_t>(client) & static_cast<uint32_t>(mask)) ==
+            (static_cast<uint32_t>(ap) & static_cast<uint32_t>(mask))) {
+            return true;
+        }
+    }
+    if (WiFi.status() != WL_CONNECTED) return false;
+    const uint32_t mask = static_cast<uint32_t>(WiFi.subnetMask());
+    if (mask == 0) return false;  // маска 0.0.0.0 — «весь интернет», так не считаем
+    return (static_cast<uint32_t>(client) & mask) == (static_cast<uint32_t>(WiFi.localIP()) & mask);
+}
+
 // Для POST: пароль и «свой» сайт. false — ответ уже отправлен.
 static bool authorizedPost() {
     if (!sameOrigin()) {
@@ -204,6 +224,8 @@ static bool authorizedPost() {
 // --- Страницы -------------------------------------------------------------------------
 
 static void handleRoot() {
+    // Показания: в домашней сети без пароля, из другой — с паролем.
+    if (!sameNetwork() && !authorized()) return;
     const state::Snapshot s = state::get();
     String h = pageStart("AegisDesk", true);
 
@@ -898,10 +920,11 @@ static bool voiceKeyOk() {
     return diff == 0;
 }
 
-// JSON без секретов: показания и состояние. Только с паролем веба или ключом
-// сервера голоса: показания (CO₂ по часам) выдают, есть ли кто дома (ревью PR 2).
+// JSON без секретов: показания и состояние. Из другой сети — только с паролем
+// веба или ключом сервера голоса: показания (CO₂ по часам) выдают, есть ли
+// кто дома (ревью PR 2). В домашней сети — как главная, без пароля.
 static void handleApiState() {
-    if (!voiceKeyOk() && !authorized()) return;
+    if (!sameNetwork() && !voiceKeyOk() && !authorized()) return;
     const state::Snapshot s = state::get();
     JsonDocument doc;
     auto put = [](JsonObject o, const char* k, float v) {

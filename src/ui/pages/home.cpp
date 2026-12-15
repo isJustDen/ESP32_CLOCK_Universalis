@@ -12,6 +12,7 @@
 #include <time.h>
 
 #include "core/i18n.h"
+#include "core/settings.h"
 #include "core/state.h"
 #include "services/audio.h"
 #include "ui/app.h"
@@ -36,6 +37,7 @@ static struct {
     lv_obj_t* weatherDesc;
     lv_obj_t* status;
     lv_obj_t* radioBtn;
+    lv_obj_t* away;      // «Нет дома» включён: видно сразу, касание — выключить
 } H;
 
 static void refreshHome() {
@@ -77,6 +79,9 @@ static void refreshHome() {
         lv_label_set_text(H.weatherDesc, t("нет данных", "no data"));
     }
 
+    // «Нет дома»: напоминание под датой, чтобы не забыть выключить, вернувшись.
+    lv_obj_set_hidden(H.away, !s.away);
+
     // Строка событий: самое важное сейчас.
     if (s.apActive) {
         lv_label_set_text_fmt(H.status, t("Настройка: сеть %s, пароль %s, http://192.168.4.1",
@@ -103,6 +108,12 @@ static void refreshHome() {
                       s.radioIndex >= 0 ? LV_SYMBOL_STOP "  " LV_SYMBOL_AUDIO : LV_SYMBOL_PLAY "  " LV_SYMBOL_AUDIO);
 }
 
+// Вернулся домой: касание надписи выключает «Нет дома».
+static void awayOffCb(lv_event_t*) {
+    settings::set("away", "");
+    app::toast(t("Режим «нет дома» выключен", "Away mode is off"));
+}
+
 // Голосовой вопрос: как долгое нажатие энкодера или «Hey Jarvis».
 static void askCb(lv_event_t*) { audio::listen(); }
 static void remindersCb(lv_event_t*) { openReminders(); }
@@ -122,6 +133,13 @@ void buildHome(lv_obj_t* tile) {
     lv_obj_set_width(H.date, 270);
     lv_label_set_long_mode(H.date, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_align(H.date, LV_ALIGN_TOP_LEFT, 20, 120);
+    H.away = theme::label(tile, fonts::small(), theme::warn(),
+                          t(LV_SYMBOL_HOME "  Нет дома (коснись — выключить)", LV_SYMBOL_HOME "  Away (tap to turn off)"));
+    lv_obj_align(H.away, LV_ALIGN_TOP_LEFT, 20, 142);
+    lv_obj_add_flag(H.away, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(H.away, 10);
+    lv_obj_add_event_cb(H.away, awayOffCb, LV_EVENT_CLICKED, nullptr);
+    lv_obj_set_hidden(H.away, true);
 
     // Карточка воздуха.
     lv_obj_t* air = theme::cardBox(tile, 170, 100);

@@ -336,6 +336,8 @@ static void handleRoot() {
     h += t("Слово-активатор", "Wake word");
     h += "</a> &nbsp; <a href='/update'>";
     h += t("Обновить прошивку", "Firmware update");
+    h += "</a> &nbsp; <a href='/backup'>";
+    h += t("Копия настроек", "Settings backup");
     h += F("</a> &nbsp; <a href='/api/state'>JSON</a></p></body></html>");
     s_server.send(200, "text/html; charset=utf-8", h);
 }
@@ -718,6 +720,91 @@ static void handleUpdatePost() {
     s_server.send(200, "text/html; charset=utf-8", h);
 }
 
+// --- Копия настроек ---------------------------------------------------------------
+// Перед стиранием флеша (erase) или для второго экземпляра: настройки текстом
+// «имя=значение», по строке. Пароли и ключи (секретные поля) и сеть Wi‑Fi
+// не выгружаются и не принимаются: копия безопасна в заметках и почте,
+// а чужая сеть без пароля не отключит часы от интернета.
+static bool backupField(int i) {
+    return !settings::fieldSecret(i) && strcmp(settings::fieldName(i), "ssid") != 0;
+}
+
+static String backupText() {
+    String out;
+    for (int i = 0; i < settings::fieldCount(); ++i) {
+        if (!backupField(i)) continue;
+        const String v = settings::fieldValue(i);
+        if (v.length() == 0) continue;
+        out += settings::fieldName(i);
+        out += '=';
+        out += v;
+        out += '\n';
+    }
+    return out;
+}
+
+static void handleBackupGet() {
+    if (!authorized()) return;
+    if (s_server.hasArg("download")) {
+        s_server.sendHeader("Content-Disposition", "attachment; filename=\"aegisdesk_settings.txt\"");
+        s_server.send(200, "text/plain; charset=utf-8", backupText());
+        return;
+    }
+    String h = pageStart(t("Копия настроек", "Settings backup"));
+    h += t("<h1>Копия настроек</h1><div class='card'>Без паролей, ключей и сети Wi‑Fi — их задать заново. "
+           "<a href='/backup?download=1'>Скачать файлом</a></div>",
+           "<h1>Settings backup</h1><div class='card'>Without passwords, keys and the Wi‑Fi network — set "
+           "those again. <a href='/backup?download=1'>Download as a file</a></div>");
+    h += t("<div class='card'><b>Восстановить</b>: вставь строки «имя=значение» и нажми кнопку. "
+           "Неизвестные и секретные строки пропускаются.",
+           "<div class='card'><b>Restore</b>: paste \"name=value\" lines and press the button. "
+           "Unknown and secret lines are skipped.");
+    h += F("<form method='post' action='/backup'><textarea name='text' rows='14' style='width:100%'>");
+    h += esc(backupText());
+    h += F("</textarea><button type='submit'>");
+    h += t("Восстановить", "Restore");
+    h += F("</button></form></div></body></html>");
+    s_server.send(200, "text/html; charset=utf-8", h);
+}
+
+static void handleBackupPost() {
+    if (!authorizedPost()) return;
+    const String text = s_server.arg("text");
+    int applied = 0, skipped = 0;
+    int start = 0;
+    while (start < static_cast<int>(text.length())) {
+        int end = text.indexOf('\n', start);
+        if (end < 0) end = text.length();
+        String line = text.substring(start, end);
+        start = end + 1;
+        line.trim();
+        const int eq = line.indexOf('=');
+        if (line.length() == 0 || line[0] == '#' || eq <= 0) continue;
+        const String name = line.substring(0, eq);
+        const String value = line.substring(eq + 1);
+        int idx = -1;
+        for (int i = 0; i < settings::fieldCount(); ++i) {
+            if (name == settings::fieldName(i)) idx = i;
+        }
+        const char* why = nullptr;
+        if (idx < 0 || !backupField(idx) || !settings::acceptable(name, value, why) || !settings::set(name, value)) {
+            ++skipped;
+            continue;
+        }
+        ++applied;
+    }
+    Serial.printf("Веб: восстановлено настроек %d, пропущено %d\n", applied, skipped);
+    String h = pageStart(t("Копия настроек", "Settings backup"));
+    h += t("<h1>Готово</h1><p>Применено: ", "<h1>Done</h1><p>Applied: ");
+    h += applied;
+    h += t(", пропущено: ", ", skipped: ");
+    h += skipped;
+    h += F("</p><p><a href='/settings'>");
+    h += t("К настройкам", "To settings");
+    h += F("</a></p></body></html>");
+    s_server.send(200, "text/html; charset=utf-8", h);
+}
+
 // --- История и графики ------------------------------------------------------------
 // Графики рисует браузер (SVG, без внешних библиотек и интернета) по данным
 // /api/history. Часы только отдают числа.
@@ -898,6 +985,8 @@ static void taskBody(void*) {
     s_server.on("/days.csv", HTTP_GET, handleDaysCsv);
     s_server.on("/update", HTTP_GET, handleUpdateGet);
     s_server.on("/update-gh", HTTP_POST, handleUpdateGh);
+    s_server.on("/backup", HTTP_GET, handleBackupGet);
+    s_server.on("/backup", HTTP_POST, handleBackupPost);
     s_server.on("/update", HTTP_POST, handleUpdatePost, handleUpdateUpload);
     s_server.on("/wake", HTTP_POST, handleWakePost, handleWakeUpload);
     s_server.onNotFound(handleNotFound);

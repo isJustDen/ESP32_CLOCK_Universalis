@@ -146,6 +146,55 @@ void stats(uint32_t hours, char* out, size_t size) {
     }
 }
 
+// Среднее отрезка [from, to) массива суточных средних, NAN — пусто.
+static float meanOf(const float* v, int from, int to) {
+    float sum = 0.0f;
+    int n = 0;
+    for (int i = from; i < to; ++i) {
+        if (!isnan(v[i])) {
+            sum += v[i];
+            ++n;
+        }
+    }
+    return n > 0 ? sum / n : NAN;
+}
+
+void weekly(char* out, size_t size) {
+    out[0] = '\0';
+    struct Row {
+        history::Metric metric;
+        const char* ru;
+        const char* en;
+        int decimals;
+    };
+    static const Row ROWS[] = {
+        {history::Co2, "CO₂, ppm", "CO₂, ppm", 0},
+        {history::Pm25, "PM2.5, мкг/м³", "PM2.5, µg/m³", 1},
+        {history::Temp, "Темп., °C", "Temp, °C", 1},
+        {history::Humidity, "Влажн., %", "Humidity, %", 0},
+    };
+    bool header = false;
+    for (const Row& r : ROWS) {
+        // 14 последних суток: [0..7) — прошлая неделя, [7..14) — эта.
+        float days[14];
+        float lo, hi;
+        if (history_log::daySeries(r.metric, 14, days, 14, lo, hi) == 0) continue;
+        const float prev = meanOf(days, 0, 7);
+        const float cur = meanOf(days, 7, 14);
+        if (isnan(cur)) continue;
+        if (!header) {
+            add(out, size, "%s", t("📅 Неделя (среднее; в скобках — прошлая неделя)\n",
+                                   "📅 The week (average; last week in brackets)\n"));
+            header = true;
+        }
+        if (isnan(prev)) {
+            add(out, size, "%s: %.*f\n", t(r.ru, r.en), r.decimals, cur);
+        } else {
+            add(out, size, "%s: %.*f (%.*f)\n", t(r.ru, r.en), r.decimals, cur, r.decimals, prev);
+        }
+    }
+}
+
 void remindersToday(char* out, size_t size) {
     out[0] = '\0';
     const time_t now = time(nullptr);

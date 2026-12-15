@@ -377,6 +377,12 @@ static void handleCommand(const String& token, int64_t chatId, const char* text)
                          "🚪 Away mode: all alerts at once, with a photo (if the camera is allowed), and "
                          "I'll tell you if CO₂ rises — someone came in. Turn off: /away off")
                      : t("🏠 Режим «дома». Включить «нет дома»: /away on", "🏠 Home mode. Turn on away: /away on"));
+    } else if (strcmp(cmd, "week") == 0) {
+        report::weekly(reply, sizeof(reply));
+        if (reply[0] == '\0') {
+            snprintf(reply, sizeof(reply), "%s", t("📅 Архив по дням пока пуст: первая запись — после полуночи",
+                                                   "📅 The daily archive is empty: the first record comes after midnight"));
+        }
     } else if (strcmp(cmd, "stats") == 0) {
         // /stats — за сутки, /stats 168 — за неделю (часы, 1..168).
         int hours = atoi(argOf(text));
@@ -451,6 +457,7 @@ static void handleCommand(const String& token, int64_t chatId, const char* text)
                  "/alarm — radio alarm: /alarm 7:00, /alarm off, /alarm stop\n"
                  "/remind — reminder: /remind 18:30 oven, /remind 30m tea\n"
                  "/stats — min / avg / max for a day, /stats 168 — for a week\n"
+                 "/week — this week vs last week (also every Monday in the report)\n"
                  "/fwupdate — check for new firmware, /fwupdate install — install it\n"
                  "/away on|off — away mode: all alerts, photo, \"someone came in\"\n"
                  "/mute — do not disturb: /mute 8h, /mute off\n"
@@ -471,6 +478,7 @@ static void handleCommand(const String& token, int64_t chatId, const char* text)
                  "/alarm — будильник с радио: /alarm 7:00, /alarm off, /alarm stop\n"
                  "/remind — напоминание: /remind 18:30 духовка, /remind 30m чай\n"
                  "/stats — мин / сред / макс за сутки, /stats 168 — за неделю\n"
+                 "/week — эта неделя против прошлой (и по понедельникам в сводке)\n"
                  "/fwupdate — проверить новую прошивку, /fwupdate install — установить\n"
                  "/away on|off — «нет дома»: все тревоги, снимок, «кто-то пришёл»\n"
                  "/mute — не беспокоить: /mute 8h, /mute off\n"
@@ -543,6 +551,15 @@ static void maybeDailyReport(const settings::Config& cfg, int64_t chat) {
     }
     static char text[1200];
     report::full(state::get(), text, sizeof(text));
+    // По понедельникам — ещё итог недели против прошлой.
+    if (t.tm_wday == 1) {
+        char week[400];
+        report::weekly(week, sizeof(week));
+        if (week[0] != '\0') {
+            const size_t len = strlen(text);
+            snprintf(text + len, sizeof(text) - len, "\n%s", week);
+        }
+    }
     if (sendText(cfg.tgToken, chat, text)) {
         s_lastReportYday = t.tm_yday;
     }

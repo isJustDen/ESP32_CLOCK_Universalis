@@ -251,6 +251,16 @@ void start() {
 
 size_t size() { return s_ring != nullptr ? s_ring->size() : 0; }
 
+bool summary(uint32_t hours, history::DayRecord& out) {
+    if (s_ring == nullptr) return false;
+    const uint32_t now = static_cast<uint32_t>(time(nullptr));
+    if (now < MIN_VALID_TIME) return false;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    const bool any = history::daySummary(*s_ring, now - hours * 3600, now + 1, 0, out);
+    xSemaphoreGive(s_mutex);
+    return any;
+}
+
 size_t series(history::Metric metric, uint32_t hours, float* out, size_t count) {
     static constexpr size_t MAX_COUNT = 200;
     if (count > MAX_COUNT) count = MAX_COUNT;

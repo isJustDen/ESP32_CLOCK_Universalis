@@ -30,6 +30,7 @@ using i18n::t;
 static struct {
     lv_obj_t* name;
     lv_obj_t* title;
+    lv_obj_t* info;      // формат и битрейт потока
     lv_obj_t* vol;
     lv_obj_t* volLabel;
     bool dragging;
@@ -185,9 +186,11 @@ static void refreshRadio() {
     if (s.radioIndex >= 0) {
         lv_label_set_text(R.name, s.radioName);
         lv_label_set_text(R.title, s.streamTitle[0] ? s.streamTitle : "");
+        lv_label_set_text(R.info, s.streamInfo);
     } else {
         lv_label_set_text(R.name, t("Радио выключено", "Radio is off"));
         lv_label_set_text(R.title, t("Выбери станцию справа", "Pick a station on the right"));
+        lv_label_set_text(R.info, "");
     }
     if (!R.dragging) {
         lv_slider_set_value(R.vol, s.volume, LV_ANIM_OFF);
@@ -223,6 +226,8 @@ void buildRadio(lv_obj_t* tile) {
     lv_obj_set_width(R.title, 210);
     lv_label_set_long_mode(R.title, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
     lv_obj_set_pos(R.title, 0, 34);
+    R.info = theme::label(card, fonts::small(), theme::muted(), "");
+    lv_obj_set_pos(R.info, 0, 56);
 
     lv_obj_t* row = theme::box(card, 216, 52);
     lv_obj_set_pos(row, 0, 82);

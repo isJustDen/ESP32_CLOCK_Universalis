@@ -9,7 +9,10 @@
 #include <time.h>
 
 #include "core/i18n.h"
+#include "history.h"
 #include "net_data.h"
+#include "services/history_log.h"
+#include "services/reminders.h"
 
 namespace report {
 
@@ -123,6 +126,43 @@ void markets(const state::Snapshot& s, char* out, size_t size) {
     }
 }
 
+void stats(uint32_t hours, char* out, size_t size) {
+    out[0] = '\0';
+    history::DayRecord r;
+    if (!history_log::summary(hours, r)) {
+        add(out, size, "%s", t("📊 Истории пока нет: точка пишется раз в 5 минут, нужно точное время\n",
+                               "📊 No history yet: a point is saved every 5 minutes once the time is set\n"));
+        return;
+    }
+    add(out, size, t("📊 За %lu ч: мин / сред / макс\n", "📊 Last %lu h: min / avg / max\n"), (unsigned long)hours);
+    static const char* const RU[] = {"CO₂, ppm", "PM2.5, мкг/м³", "Темп., °C", "Влажн., %", "VOC", "Радиация, мкР/ч"};
+    static const char* const EN[] = {"CO₂, ppm", "PM2.5, µg/m³", "Temp, °C", "Humidity, %", "VOC", "Radiation, µR/h"};
+    for (int m = 0; m < history::METRIC_COUNT; ++m) {
+        if (r.avg[m] == history::NONE) continue;
+        const history::Metric mm = history::Metric(m);
+        const int dec = history::scale(mm) > 1 ? 1 : 0;
+        add(out, size, "%s: %.*f / %.*f / %.*f\n", i18n::en() ? EN[m] : RU[m], dec, history::decode(r.min[m], mm),
+            dec, history::decode(r.avg[m], mm), dec, history::decode(r.max[m], mm));
+    }
+}
+
+void remindersToday(char* out, size_t size) {
+    out[0] = '\0';
+    const time_t now = time(nullptr);
+    struct tm lt;
+    localtime_r(&now, &lt);
+    reminders::Item items[reminders::MAX];
+    const int n = reminders::list(items, reminders::MAX);
+    for (int i = 0; i < n; ++i) {
+        const time_t w = items[i].when;
+        struct tm wt;
+        localtime_r(&w, &wt);
+        if (wt.tm_yday != lt.tm_yday || wt.tm_year != lt.tm_year) continue;
+        if (out[0] == '\0') add(out, size, "%s", t("🔔 Сегодня:\n", "🔔 Today:\n"));
+        add(out, size, "%02d:%02d — %s\n", wt.tm_hour, wt.tm_min, items[i].text);
+    }
+}
+
 void full(const state::Snapshot& s, char* out, size_t size) {
     out[0] = '\0';
     const time_t now = time(nullptr);
@@ -140,6 +180,15 @@ void full(const state::Snapshot& s, char* out, size_t size) {
     add(out, size, "%s\n", part);
     markets(s, part, sizeof(part));
     add(out, size, "%s", part);
+    // Сводка по истории за сутки: как было ночью и днём, а не только сейчас.
+    history::DayRecord r;
+    if (history_log::summary(24, r) && r.avg[history::Co2] != history::NONE) {
+        add(out, size, i18n::t("\n📊 За сутки CO₂ в среднем %.0f, максимум %.0f ppm\n",
+                         "\n📊 Last 24 h CO₂ average %.0f, peak %.0f ppm\n"),
+            history::decode(r.avg[history::Co2], history::Co2), history::decode(r.max[history::Co2], history::Co2));
+    }
+    remindersToday(part, sizeof(part));
+    if (part[0] != '\0') add(out, size, "\n%s", part);
     if (!s.usbPower) {
         add(out, size, "%s", i18n::t("\n🔋 Работаю от аккумулятора\n", "\n🔋 Running on battery\n"));
     }

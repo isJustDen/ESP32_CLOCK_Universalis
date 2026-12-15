@@ -341,6 +341,11 @@ static void handleCommand(const String& token, int64_t chatId, const char* text)
         report::radiation(s, reply, sizeof(reply));
     } else if (strcmp(cmd, "weather") == 0) {
         report::weather(s, reply, sizeof(reply));
+    } else if (strcmp(cmd, "stats") == 0) {
+        // /stats — за сутки, /stats 168 — за неделю (часы, 1..168).
+        int hours = atoi(argOf(text));
+        if (hours < 1 || hours > 168) hours = 24;
+        report::stats(static_cast<uint32_t>(hours), reply, sizeof(reply));
     } else if (strcmp(cmd, "markets") == 0) {
         report::markets(s, reply, sizeof(reply));
     } else if (strcmp(cmd, "refresh") == 0) {
@@ -409,6 +414,7 @@ static void handleCommand(const String& token, int64_t chatId, const char* text)
                  "/photo — camera snapshot (if the camera is allowed)\n"
                  "/alarm — radio alarm: /alarm 7:00, /alarm off, /alarm stop\n"
                  "/remind — reminder: /remind 18:30 oven, /remind 30m tea\n"
+                 "/stats — min / avg / max for a day, /stats 168 — for a week\n"
                  "/mute — do not disturb: /mute 8h, /mute off\n"
                  "/calibrate — CO₂ calibration in fresh air\n"
                  "/lang — language: /lang ru, /lang en\n"
@@ -426,6 +432,7 @@ static void handleCommand(const String& token, int64_t chatId, const char* text)
                  "/photo — снимок с камеры (если камера разрешена)\n"
                  "/alarm — будильник с радио: /alarm 7:00, /alarm off, /alarm stop\n"
                  "/remind — напоминание: /remind 18:30 духовка, /remind 30m чай\n"
+                 "/stats — мин / сред / макс за сутки, /stats 168 — за неделю\n"
                  "/mute — не беспокоить: /mute 8h, /mute off\n"
                  "/calibrate — калибровка CO₂ на свежем воздухе\n"
                  "/lang — язык: /lang ru, /lang en\n"

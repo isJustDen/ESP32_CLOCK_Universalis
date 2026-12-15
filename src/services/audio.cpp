@@ -143,6 +143,7 @@ static void setMode(SoundMode m) {
             s.radioIndex = -1;
             s.radioName[0] = '\0';
             s.streamTitle[0] = '\0';
+            s.streamInfo[0] = '\0';
         }
     });
 }
@@ -156,6 +157,20 @@ static void onAudioInfo(Audio::msg_t m) {
                     snprintf(s.streamTitle, sizeof(s.streamTitle), "%s", m.msg);
                 });
                 Serial.printf("Радио: играет «%s»\n", m.msg);
+            }
+            break;
+        case Audio::evt_bitrate:
+            // Битрейт приходит строкой в бит/с; формат берём у библиотеки.
+            if (m.msg != nullptr && s_audio != nullptr) {
+                const unsigned long kbps = strtoul(m.msg, nullptr, 10) / 1000;
+                const char* codec = s_audio->getCodecname();
+                state::modify([&](state::Snapshot& s) {
+                    if (kbps > 0) {
+                        snprintf(s.streamInfo, sizeof(s.streamInfo), "%s %lu kbps", codec ? codec : "", kbps);
+                    } else {
+                        snprintf(s.streamInfo, sizeof(s.streamInfo), "%s", codec ? codec : "");
+                    }
+                });
             }
             break;
         case Audio::evt_eof:

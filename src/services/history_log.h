@@ -50,6 +50,10 @@ void sendCsv(WebServer& server, uint32_t hours, bool russian);
 // каждой величины.
 void sendDaysCsv(WebServer& server, bool russian);
 
+// Минимум, среднее и максимум за последние hours часов (для /stats и сводки).
+// false — точек нет. Значения в единицах хранения: history::decode().
+bool summary(uint32_t hours, history::DayRecord& out);
+
 // Сколько точек накоплено (для страницы).
 size_t size();
 

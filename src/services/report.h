@@ -14,7 +14,7 @@
 //    core/state, services/telegram_task.
 //
 //  Как проверить:
-//    В Telegram: /status, /air, /rad, /weather, /markets.
+//    В Telegram: /status, /air, /rad, /weather, /markets, /stats.
 // =============================================================================
 #pragma once
 
@@ -29,5 +29,9 @@ void air(const state::Snapshot& s, char* out, size_t size);
 void radiation(const state::Snapshot& s, char* out, size_t size);
 void weather(const state::Snapshot& s, char* out, size_t size);
 void markets(const state::Snapshot& s, char* out, size_t size);
+// За последние hours часов: минимум / среднее / максимум по истории (/stats).
+void stats(uint32_t hours, char* out, size_t size);
+// Напоминания на сегодня (для утренней сводки). Пусто — ничего не пишет.
+void remindersToday(char* out, size_t size);
 
 }  // namespace report

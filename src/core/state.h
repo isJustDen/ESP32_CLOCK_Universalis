@@ -101,6 +101,7 @@ struct Snapshot {
     SoundMode sound = SoundMode::Idle;
     int radioIndex = -1;           // номер станции, -1 = радио выключено
     char radioName[32] = "";
+    char streamInfo[24] = "";      // формат и битрейт потока: «MP3 128 кбит/с»
     char streamTitle[64] = "";     // что сейчас играет (если станция сообщает)
     int volume = 10;               // 0..21
     char voiceHeard[96] = "";      // последняя распознанная фраза

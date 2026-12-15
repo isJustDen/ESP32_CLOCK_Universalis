@@ -136,7 +136,7 @@ void buildHome(lv_obj_t* tile) {
     H.away = theme::label(tile, fonts::small(), theme::warn(),
                           t(LV_SYMBOL_HOME "  Нет дома (коснись — выключить)", LV_SYMBOL_HOME "  Away (tap to turn off)"));
     lv_obj_align(H.away, LV_ALIGN_TOP_LEFT, 20, 142);
-    lv_obj_add_flag(H.away, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_clickable(H.away, true);
     lv_obj_set_ext_click_area(H.away, 10);
     lv_obj_add_event_cb(H.away, awayOffCb, LV_EVENT_CLICKED, nullptr);
     lv_obj_set_hidden(H.away, true);

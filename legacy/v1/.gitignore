@@ -1,0 +1,5 @@
+# Ключи и Wi-Fi v1. Никогда не попадают в git.
+# (Правило здесь, а не в корневом .gitignore: PlatformIO в VS Code
+#  перезаписывает корневой .gitignore своим шаблоном.)
+secrets.h
+**/secrets.h

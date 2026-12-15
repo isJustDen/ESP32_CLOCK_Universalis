@@ -1,0 +1,7 @@
+# Ключи и локальные файлы сервера — не в git.
+.env
+.venv/
+voices/
+tts/
+__pycache__/
+.pytest_cache/

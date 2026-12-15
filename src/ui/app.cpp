@@ -184,6 +184,41 @@ static void updateDim() {
     }
 }
 
+// --- Короткое сообщение внизу экрана (app::toast) -----------------------------
+static char s_toastText[96] = "";
+static uint32_t s_toastUntilMs = 0;
+static lv_obj_t* s_toast = nullptr;
+
+void toast(const char* text) {
+    snprintf(s_toastText, sizeof(s_toastText), "%s", text);
+    s_toastUntilMs = millis() + 4000;
+    if (s_toast != nullptr) {
+        lv_obj_delete(s_toast);
+        s_toast = nullptr;
+    }
+}
+
+// Раз в тик: показать или убрать сообщение.
+static void updateToast() {
+    if (s_toastText[0] == '\0') return;
+    if (static_cast<int32_t>(millis() - s_toastUntilMs) >= 0) {
+        if (s_toast != nullptr) lv_obj_delete(s_toast);
+        s_toast = nullptr;
+        s_toastText[0] = '\0';
+        return;
+    }
+    if (s_toast != nullptr) return;
+    s_toast = lv_label_create(lv_layer_top());
+    lv_label_set_text(s_toast, s_toastText);
+    lv_obj_set_style_text_font(s_toast, fonts::small(), 0);
+    lv_obj_set_style_text_color(s_toast, theme::text(), 0);
+    lv_obj_set_style_bg_color(s_toast, theme::cardHi(), 0);
+    lv_obj_set_style_bg_opa(s_toast, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_all(s_toast, 10, 0);
+    lv_obj_set_style_radius(s_toast, 10, 0);
+    lv_obj_align(s_toast, LV_ALIGN_BOTTOM_MID, 0, -24);
+}
+
 // --- Сработало напоминание: текст на весь экран, касание убирает ------------------
 static uint32_t s_seenReminderSeq = 0;
 static lv_obj_t* s_reminderOverlay = nullptr;
@@ -243,6 +278,7 @@ static void tick(lv_timer_t*) {
     updateBar();
     updateAlarmOverlay();
     updateReminderOverlay(s);
+    updateToast();
     updateDim();
     for (Entry& en : s_entries) {
         if (en.fn != nullptr) en.fn();
@@ -254,6 +290,7 @@ static void buildAll() {
     s_panelCount = 0;
     s_alarmOverlay = nullptr;  // слой сверху очищается ниже
     s_reminderOverlay = nullptr;
+    s_toast = nullptr;  // слой сверху очищается ниже, текст остаётся — покажем заново
     lv_obj_t* scr = lv_screen_active();
     lv_obj_clean(lv_layer_top());
     lv_obj_clean(scr);

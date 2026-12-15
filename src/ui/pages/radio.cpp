@@ -33,7 +33,7 @@ static struct {
     lv_obj_t* vol;
     lv_obj_t* volLabel;
     bool dragging;
-    int builtCount;      // сколько станций в списке на экране
+    uint32_t builtVersion;  // версия списка станций, по которой построена страница
     lv_obj_t* name2;     // окно «Добавить»: поля имени и адреса
     lv_obj_t* url2;
     lv_obj_t* kb;
@@ -41,7 +41,19 @@ static struct {
 
 // --- Мои станции: собрать строку настройки и сохранить -----------------------------
 // skip — номер удаляемой станции (-1 — никого), extraName/extraUrl — новая.
+// Станция будильника хранится номером (alarmst): при удалении станции выше
+// номер сдвигаем, иначе будильник тихо заиграл бы соседнюю.
 static void saveStations(int skip, const char* extraName, const char* extraUrl) {
+    if (skip >= 0) {
+        const String st = settings::get().alarmStation;
+        const int alarmNo = st.length() ? st.toInt() : 1;
+        if (alarmNo > skip + 1) {
+            settings::set("alarmst", String(alarmNo - 1));
+        } else if (alarmNo == skip + 1) {
+            settings::set("alarmst", "1");
+            app::toast(t("Будильник переключён на станцию 1", "The alarm now uses station 1"));
+        }
+    }
     String out;
     char name[32], url[160];
     for (int i = 0; i < audio::stationCount(); ++i) {
@@ -62,7 +74,15 @@ static void saveStations(int skip, const char* extraName, const char* extraUrl) 
     settings::set("radio", out);  // audio перечитает список, страница пересоберётся
 }
 
+static uint32_t s_panelVersion = 0;  // версия списка, когда открыли «Мои станции»
+
 static void deleteStationCb(lv_event_t* e) {
+    // Пока окно было открыто, список могли поменять в вебе: номер уже не тот.
+    if (audio::stationsVersion() != s_panelVersion) {
+        app::closePanel();
+        app::toast(t("Список станций изменился, открой окно заново", "The station list changed, open it again"));
+        return;
+    }
     saveStations(static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e))), nullptr, nullptr);
     app::closePanel();
 }
@@ -86,7 +106,10 @@ static void addStationCb(lv_event_t*) {
         lv_obj_set_style_border_width(urlOk ? R.name2 : R.url2, 2, 0);
         return;
     }
+    audio::playNewestAfterReload();
     saveStations(-1, name, url);
+    app::toast(t("Включаю новую станцию. Тишина 10 секунд — адрес не работает",
+                 "Playing the new station. Silence for 10 s means the address does not work"));
     app::closePanel();  // окно «Добавить»
     app::closePanel();  // окно «Мои станции»
 }
@@ -126,6 +149,7 @@ static void openAddStation(lv_event_t*) {
 static void openMyStations(lv_event_t*) {
     lv_obj_t* c = app::openPanel(t("Мои станции", "My stations"));
     if (c == nullptr) return;
+    s_panelVersion = audio::stationsVersion();
     const int n = audio::stationCount();
     if (n < audio_dsp::MAX_STATIONS) {
         lv_obj_t* add = theme::button(c, t(LV_SYMBOL_PLUS "  Добавить по адресу потока",
@@ -153,7 +177,7 @@ static void openMyStations(lv_event_t*) {
 
 static void refreshRadio() {
     // Список станций поменялся (с экрана или в вебе) — пересобрать страницы.
-    if (audio::stationCount() != R.builtCount) {
+    if (audio::stationsVersion() != R.builtVersion) {
         app::requestRebuild();
         return;
     }
@@ -236,7 +260,7 @@ void buildRadio(lv_obj_t* tile) {
         lv_obj_t* sb = theme::button(list, name, stationCb, reinterpret_cast<void*>(static_cast<intptr_t>(i)), false);
         lv_obj_set_width(sb, 200);
     }
-    R.builtCount = audio::stationCount();
+    R.builtVersion = audio::stationsVersion();
     lv_obj_t* mine = theme::button(list, t(LV_SYMBOL_EDIT "  Мои станции", LV_SYMBOL_EDIT "  My stations"),
                                    openMyStations, nullptr, false);
     lv_obj_set_width(mine, 200);

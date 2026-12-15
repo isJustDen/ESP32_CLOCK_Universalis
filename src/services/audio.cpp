@@ -65,6 +65,8 @@ void beep() { send(CmdType::Beep); }
 static audio_dsp::Station s_stations[audio_dsp::MAX_STATIONS];
 static int s_stationCount = 0;
 static SemaphoreHandle_t s_stationsMutex = nullptr;
+static volatile uint32_t s_stationsVersion = 0;  // +1 при каждой перечитке списка
+static volatile bool s_playNewest = false;       // после перечитки включить последнюю станцию
 
 static void loadStations(const settings::Config& cfg) {
     xSemaphoreTake(s_stationsMutex, portMAX_DELAY);
@@ -76,7 +78,23 @@ static void loadStations(const settings::Config& cfg) {
         s_stationCount = audio_dsp::parseStations(audio_dsp::DEFAULT_STATIONS, s_stations,
                                                   audio_dsp::MAX_STATIONS);
     }
+    s_stationsVersion = s_stationsVersion + 1;
     xSemaphoreGive(s_stationsMutex);
+}
+
+uint32_t stationsVersion() { return s_stationsVersion; }
+
+void playNewestAfterReload() { s_playNewest = true; }
+
+// Номер станции с таким адресом в текущем списке, -1 — нет.
+static int findStationByUrl(const char* url) {
+    xSemaphoreTake(s_stationsMutex, portMAX_DELAY);
+    int found = -1;
+    for (int i = 0; i < s_stationCount && found < 0; ++i) {
+        if (strcmp(s_stations[i].url, url) == 0) found = i;
+    }
+    xSemaphoreGive(s_stationsMutex);
+    return found;
 }
 
 int stationCount() {
@@ -604,7 +622,22 @@ static void taskBody(void*) {
             cfgVersion = settings::version();
             const settings::Config fresh = settings::get();
             if (fresh.radio != cfg.radio) {
+                // Список поменяли: номера могли сдвинуться. Ищем выбранную
+                // станцию по адресу, чтобы ◀ ▶ и переподключение не сбились.
+                char url[160];
+                stationUrl(s_station, url, sizeof(url));
                 loadStations(fresh);
+                const int idx = findStationByUrl(url);
+                s_station = idx >= 0 ? idx : 0;
+                if (s_playNewest) {
+                    // Только что добавили станцию с экрана: сразу включить —
+                    // так видно, отвечает ли адрес (playStation пишет в лог).
+                    s_playNewest = false;
+                    s_resumeRadio = false;
+                    playStation(stationCount() - 1);
+                } else if (s_mode == SoundMode::Radio) {
+                    state::modify([&](state::Snapshot& s) { s.radioIndex = s_station; });
+                }
             }
             cfg = fresh;
         }

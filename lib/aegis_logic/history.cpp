@@ -87,6 +87,36 @@ void Ring::push(const Point& p) {
     if (count_ < cap_) ++count_;
 }
 
+bool daySummary(const Ring& ring, uint32_t fromUnix, uint32_t toUnix, uint32_t date, DayRecord& out) {
+    int32_t sum[METRIC_COUNT] = {};
+    uint16_t n[METRIC_COUNT] = {};
+    out.date = date;
+    for (int m = 0; m < METRIC_COUNT; ++m) {
+        out.min[m] = out.avg[m] = out.max[m] = NONE;
+    }
+    bool any = false;
+    for (size_t i = 0; i < ring.size(); ++i) {
+        const Point& p = ring.at(i);
+        if (p.time < fromUnix || p.time >= toUnix) continue;
+        for (int m = 0; m < METRIC_COUNT; ++m) {
+            const int16_t v = p.value[m];
+            if (v == NONE) continue;
+            if (n[m] == 0 || v < out.min[m]) out.min[m] = v;
+            if (n[m] == 0 || v > out.max[m]) out.max[m] = v;
+            sum[m] += v;
+            ++n[m];
+            any = true;
+        }
+    }
+    for (int m = 0; m < METRIC_COUNT; ++m) {
+        if (n[m] > 0) {
+            // Округление к ближайшему и для отрицательных (мороз).
+            out.avg[m] = static_cast<int16_t>(sum[m] >= 0 ? (sum[m] + n[m] / 2) / n[m] : -((-sum[m] + n[m] / 2) / n[m]));
+        }
+    }
+    return any;
+}
+
 size_t pointsInFile(const FileHeader& h, size_t fileSize, size_t capacity) {
     if (h.magic != FILE_MAGIC || h.count > capacity) return 0;
     if (fileSize != sizeof(FileHeader) + h.count * sizeof(Point)) return 0;

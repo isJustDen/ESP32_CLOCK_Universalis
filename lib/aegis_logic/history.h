@@ -96,4 +96,22 @@ struct FileHeader {
 // Сколько точек в файле можно прочитать (0 — файл чужой или битый).
 size_t pointsInFile(const FileHeader& h, size_t fileSize, size_t capacity);
 
+// --- Архив по дням: минимум, среднее и максимум за сутки (на год) -------------
+// Одна запись — 40 байт, год — около 15 КБ. Сутки считаются из недельного
+// кольца, когда они закончились: состояние копить не нужно, и перезагрузка
+// посреди дня ничего не портит (кольцо само сохраняется в файл).
+constexpr size_t DAYS_CAPACITY = 366;
+
+struct DayRecord {
+    uint32_t date;                 // местная дата числом ГГГГММДД: 20261215
+    int16_t min[METRIC_COUNT];     // в тех же единицах, что Point (NONE — нет данных)
+    int16_t avg[METRIC_COUNT];
+    int16_t max[METRIC_COUNT];
+};
+static_assert(sizeof(DayRecord) == 40, "запись дня 40 байт: от этого зависит файл");
+
+// Сводка точек кольца с fromUnix (включительно) до toUnix (не включительно).
+// false — в эти сутки не было ни одной точки.
+bool daySummary(const Ring& ring, uint32_t fromUnix, uint32_t toUnix, uint32_t date, DayRecord& out);
+
 }  // namespace history

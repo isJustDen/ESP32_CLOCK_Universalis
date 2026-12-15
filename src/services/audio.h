@@ -78,6 +78,13 @@ int stationCount();
 // Имя станции; пустая строка, если номера нет.
 void stationName(int index, char* out, size_t size);
 
+// Растёт при каждой перечитке списка станций (экран «Радио» пересобирается).
+uint32_t stationsVersion();
+
+// Включить последнюю станцию, когда список перечитается (новая станция с экрана).
+// Вызывать ДО settings::set("radio", ...), чтобы не опоздать.
+void playNewestAfterReload();
+
 // Адрес потока станции (для экрана «Мои станции»: пересобрать список).
 void stationUrl(int index, char* out, size_t size);
 

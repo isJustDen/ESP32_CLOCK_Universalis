@@ -10,6 +10,7 @@
 #include <WiFi.h>
 #include <math.h>
 
+#include "audio_dsp.h"
 #include "core/i18n.h"
 #include "core/settings.h"
 #include "core/state.h"
@@ -383,6 +384,17 @@ static const char* fieldLabel(const char* name) {
     return name;
 }
 
+// Строка как литерал JavaScript в кавычках («"», «\\» и переводы строк экранированы).
+// JSON-строка — это и есть правильная строка JS.
+static String jsString(const char* text) {
+    String out;
+    JsonDocument doc;
+    doc.set(text);
+    serializeJson(doc, out);
+    out.replace("</", "<\\/");  // чтобы «</script>» в тексте не закрыл скрипт
+    return out;
+}
+
 static void handleSettingsGet() {
     if (!authorized()) return;
     String h = pageStart(t("Настройки AegisDesk", "AegisDesk settings"));
@@ -415,7 +427,47 @@ static void handleSettingsGet() {
            "Wi‑Fi, время и язык можно поменять и на самих часах: Настройки.",
            "Empty field = keep as is. \"-\" = clear. Wi-Fi and keys apply at once, no reboot. "
            "Wi‑Fi, time and language can also be changed on the clock: Settings.");
-    h += F("</p></body></html>");
+    h += F("</p>");
+    // Поиск радиостанций в открытом каталоге radio-browser.info. Запрос делает
+    // браузер, не часы: плата получает только готовую пару «имя|адрес» в поле
+    // radio, когда нажмёшь «Сохранить». Каталог разрешает запросы с любых
+    // страниц (заголовок Access-Control-Allow-Origin: *).
+    h += t("<div class='card'><h2>Найти радиостанцию</h2>"
+           "<form class='inline' onsubmit='rs();return false'><input id='rq' placeholder='название, например: jazz'>"
+           "<button type='submit'>Найти</button></form><div id='rr'></div>"
+           "<p class='muted'>«Добавить» дописывает станцию в поле radio выше, затем нажми «Сохранить». "
+           "Часы играют MP3 и AAC. Всего до 12 станций.</p></div>",
+           "<div class='card'><h2>Find a radio station</h2>"
+           "<form class='inline' onsubmit='rs();return false'><input id='rq' placeholder='name, e.g. jazz'>"
+           "<button type='submit'>Search</button></form><div id='rr'></div>"
+           "<p class='muted'>“Add” appends the station to the radio field above, then press “Save”. "
+           "The clock plays MP3 and AAC. Up to 12 stations.</p></div>");
+    h += "<script>const DEF=";
+    h += jsString(audio_dsp::DEFAULT_STATIONS);
+    h += t(";const RL={add:'Добавить',none:'Ничего не найдено',fail:'Каталог не ответил',full:'Уже 12 станций',"
+           "done:'Добавлено, нажми «Сохранить»'};",
+           ";const RL={add:'Add',none:'Nothing found',fail:'The catalogue did not answer',full:'Already 12 stations',"
+           "done:'Added, press “Save”'};");
+    h += F("let RS=[];"
+           "function rs(){const q=document.getElementById('rq').value.trim(),o=document.getElementById('rr');"
+           "if(!q)return;o.textContent='...';"
+           "const u=s=>'https://'+s+'.api.radio-browser.info/json/stations/byname/'+encodeURIComponent(q)+"
+           "'?limit=15&hidebroken=true&order=votes&reverse=true';"
+           "fetch(u('de1')).catch(()=>fetch(u('fi1'))).then(r=>r.json()).then(a=>{"
+           "RS=a.filter(x=>x.url_resolved&&x.url_resolved.length<160&&!/[;|]/.test(x.url_resolved)"
+           "&&/^https?:/.test(x.url_resolved));"
+           "if(!RS.length){o.textContent=RL.none;return}"
+           "o.innerHTML=RS.map((x,i)=>`<p>${x.name.replace(/[<>&]/g,'').trim().slice(0,60)} "
+           "<span class='muted'>${(x.codec||'').replace(/[<>&]/g,'')} ${x.bitrate||''} "
+           "${(x.countrycode||'').replace(/[<>&]/g,'')}</span> "
+           "<button type='button' onclick='ra(${i})'>${RL.add}</button></p>`).join('')})"
+           ".catch(()=>o.textContent=RL.fail)}"
+           "function ra(i){const f=document.querySelector(\"input[name='radio']\");"
+           "let v=f.value.trim();if(!v)v=DEF;"
+           "if(v.split(';').filter(x=>x).length>=12){alert(RL.full);return}"
+           "const n=RS[i].name.replace(/[;|<>]/g,' ').trim().slice(0,31);"
+           "f.value=v+(v.endsWith(';')?'':';')+n+'|'+RS[i].url_resolved;alert(RL.done)}"
+           "</script></body></html>");
     s_server.send(200, "text/html; charset=utf-8", h);
 }
 
@@ -603,14 +655,18 @@ static void handleUpdatePost() {
 // Графики рисует браузер (SVG, без внешних библиотек и интернета) по данным
 // /api/history. Часы только отдают числа.
 
+// История закрыта паролем: неделя CO₂ по 5 минут показывает, когда дома
+// никого нет (разбор 15.12).
 static void handleHistoryPage() {
+    if (!authorized()) return;
     String h = pageStart(t("История", "History"));
     // Подписи для скрипта графиков: на выбранном языке.
     h += t("<h1>История показаний</h1>"
            "<form class='inline'><button type='button' onclick='load(24)'>Сутки</button>"
            "<button type='button' onclick='load(72)'>3 дня</button>"
            "<button type='button' onclick='load(168)'>Неделя</button>"
-           " <a href='/history.csv'>Скачать таблицей (CSV, неделя)</a></form>"
+           " <a href='/history.csv'>Скачать таблицей (CSV, неделя)</a>"
+           " &nbsp; <a href='/days.csv'>Архив по дням (CSV, год)</a></form>"
            "<div id='c'>Загружаю...</div>"
            "<script>const L={none:'Истории пока нет: точка пишется раз в 5 минут, нужно точное время.',"
            "fail:'Не загрузилось',loc:'ru-RU'};"
@@ -621,7 +677,8 @@ static void handleHistoryPage() {
            "<form class='inline'><button type='button' onclick='load(24)'>Day</button>"
            "<button type='button' onclick='load(72)'>3 days</button>"
            "<button type='button' onclick='load(168)'>Week</button>"
-           " <a href='/history.csv'>Download as a table (CSV, week)</a></form>"
+           " <a href='/history.csv'>Download as a table (CSV, week)</a>"
+           " &nbsp; <a href='/days.csv'>Daily archive (CSV, year)</a></form>"
            "<div id='c'>Loading...</div>"
            "<script>const L={none:'No history yet: a point is saved every 5 minutes once the time is set.',"
            "fail:'Failed to load',loc:'en-GB'};"
@@ -657,12 +714,19 @@ static void handleHistoryPage() {
 }
 
 static void handleHistoryCsv() {
+    if (!authorized()) return;
     uint32_t hours = s_server.hasArg("h") ? s_server.arg("h").toInt() : 168;
     if (hours < 1 || hours > 168) hours = 168;
     history_log::sendCsv(s_server, hours, !i18n::en());
 }
 
+static void handleDaysCsv() {
+    if (!authorized()) return;
+    history_log::sendDaysCsv(s_server, !i18n::en());
+}
+
 static void handleHistoryApi() {
+    if (!authorized()) return;
     uint32_t hours = s_server.hasArg("h") ? s_server.arg("h").toInt() : 24;
     if (hours < 1 || hours > 168) hours = 24;
     history_log::sendJson(s_server, hours);
@@ -764,6 +828,7 @@ static void taskBody(void*) {
     s_server.on("/history", HTTP_GET, handleHistoryPage);
     s_server.on("/api/history", HTTP_GET, handleHistoryApi);
     s_server.on("/history.csv", HTTP_GET, handleHistoryCsv);
+    s_server.on("/days.csv", HTTP_GET, handleDaysCsv);
     s_server.on("/update", HTTP_GET, handleUpdateGet);
     s_server.on("/update", HTTP_POST, handleUpdatePost, handleUpdateUpload);
     s_server.on("/wake", HTTP_POST, handleWakePost, handleWakeUpload);

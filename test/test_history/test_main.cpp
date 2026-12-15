@@ -84,6 +84,27 @@ static void test_file_check() {
     TEST_ASSERT_EQUAL(0, pointsInFile(h, sizeof(h) + 10 * sizeof(Point), CAPACITY));
 }
 
+static void test_day_summary() {
+    Point buf[8];
+    Ring ring(buf, 8);
+    // Вчера две точки, сегодня одна. Температура хранится в 0,1 °C.
+    Point a = {T0, {800, NONE, -55, 40, 100, 120}};
+    Point b = {T0 + 300, {1200, 10, -45, 50, 110, 130}};
+    Point c = {T0 + 86400, {600, 5, 20, 45, 90, 110}};
+    ring.push(a);
+    ring.push(b);
+    ring.push(c);
+    DayRecord d;
+    TEST_ASSERT_TRUE(daySummary(ring, T0, T0 + 86400, 20260101, d));
+    TEST_ASSERT_EQUAL_UINT32(20260101, d.date);
+    TEST_ASSERT_EQUAL_INT16(800, d.min[Co2]);
+    TEST_ASSERT_EQUAL_INT16(1000, d.avg[Co2]);
+    TEST_ASSERT_EQUAL_INT16(1200, d.max[Co2]);
+    TEST_ASSERT_EQUAL_INT16(10, d.min[Pm25]);   // NONE не считается
+    TEST_ASSERT_EQUAL_INT16(-50, d.avg[Temp]);  // -5,0 °C
+    TEST_ASSERT_FALSE(daySummary(ring, T0 + 2 * 86400, T0 + 3 * 86400, 20260103, d));
+}
+
 static int runAll() {
     UNITY_BEGIN();
     RUN_TEST(test_encode_decode);
@@ -92,6 +113,7 @@ static int runAll() {
     RUN_TEST(test_ring_wraps);
     RUN_TEST(test_ring_time_back);
     RUN_TEST(test_file_check);
+    RUN_TEST(test_day_summary);
     return UNITY_END();
 }
 

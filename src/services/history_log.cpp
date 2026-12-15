@@ -20,6 +20,8 @@ static constexpr time_t MIN_VALID_TIME = 1735689600;  // 2025 год: раньш
 static constexpr uint32_t SAMPLE_MS = 10000;
 static constexpr uint32_t SAVE_MS = 30UL * 60UL * 1000UL;
 static const char* FILE_NAME = "/history.bin";
+static const char* DAYS_FILE = "/days.bin";       // архив по дням: записи DayRecord подряд
+static uint32_t s_lastDay = 0;                    // последняя записанная дата ГГГГММДД
 
 static history::Ring* s_ring = nullptr;
 static SemaphoreHandle_t s_mutex = nullptr;
@@ -68,6 +70,132 @@ static void save() {
     }
 }
 
+// --- Архив по дням ------------------------------------------------------------------------
+static uint32_t dateNumber(const struct tm& t) {
+    return static_cast<uint32_t>((t.tm_year + 1900) * 10000 + (t.tm_mon + 1) * 100 + t.tm_mday);
+}
+
+// Дата последней записи в файле (0 — файла нет).
+static uint32_t lastDayInFile() {
+    File f = LittleFS.open(DAYS_FILE, "r");
+    if (!f) return 0;
+    history::DayRecord r = {};
+    const size_t n = f.size() / sizeof(r);
+    if (n > 0 && f.seek((n - 1) * sizeof(r)) && f.read(reinterpret_cast<uint8_t*>(&r), sizeof(r)) == sizeof(r)) {
+        f.close();
+        return r.date;
+    }
+    f.close();
+    return 0;
+}
+
+// Дописать запись. Больше DAYS_CAPACITY — переписать файл без самых старых.
+static void appendDay(const history::DayRecord& rec) {
+    File f = LittleFS.open(DAYS_FILE, "a");
+    if (!f) return;
+    f.write(reinterpret_cast<const uint8_t*>(&rec), sizeof(rec));
+    const size_t n = f.size() / sizeof(rec);
+    f.close();
+    if (n <= history::DAYS_CAPACITY) return;
+    File in = LittleFS.open(DAYS_FILE, "r");
+    File out = LittleFS.open("/days.tmp", "w");
+    if (!in || !out) return;
+    in.seek((n - history::DAYS_CAPACITY) * sizeof(rec));
+    history::DayRecord r;
+    while (in.read(reinterpret_cast<uint8_t*>(&r), sizeof(r)) == sizeof(r)) {
+        out.write(reinterpret_cast<const uint8_t*>(&r), sizeof(r));
+    }
+    in.close();
+    out.close();
+    LittleFS.remove(DAYS_FILE);
+    LittleFS.rename("/days.tmp", DAYS_FILE);
+}
+
+// Наступили новые сутки (или часы включились после полуночи) — посчитать
+// вчерашний день из недельного кольца и дописать в архив.
+static void archiveYesterday(time_t now) {
+    struct tm today;
+    localtime_r(&now, &today);
+    today.tm_hour = today.tm_min = today.tm_sec = 0;
+    today.tm_isdst = -1;
+    const time_t todayStart = mktime(&today);
+    struct tm y = today;
+    y.tm_mday -= 1;  // mktime сам перейдёт через начало месяца и года
+    y.tm_isdst = -1;
+    const time_t yStart = mktime(&y);
+    struct tm yNorm;
+    localtime_r(&yStart, &yNorm);
+    const uint32_t yDate = dateNumber(yNorm);
+    if (yDate <= s_lastDay) return;  // уже записан
+    s_lastDay = yDate;               // даже без данных: не пробовать каждые 10 с
+    history::DayRecord rec;
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    const bool any = history::daySummary(*s_ring, static_cast<uint32_t>(yStart), static_cast<uint32_t>(todayStart),
+                                         yDate, rec);
+    xSemaphoreGive(s_mutex);
+    if (any && s_fsOk) {
+        appendDay(rec);
+        Serial.printf("История: день %lu записан в архив\n", (unsigned long)yDate);
+    }
+}
+
+void sendDaysCsv(WebServer& server, bool russian) {
+    const char sep = russian ? ';' : ',';
+    server.sendHeader("Content-Disposition", "attachment; filename=\"aegisdesk_days.csv\"");
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "text/csv; charset=utf-8", "");
+    String chunk = "\xEF\xBB\xBF";
+    static const char* const RU[] = {"CO2", "PM2.5", "Темп.", "Влажн.", "VOC", "Радиация"};
+    static const char* const EN[] = {"CO2", "PM2.5", "Temp", "Humidity", "VOC", "Radiation"};
+    chunk += russian ? "Дата" : "Date";
+    for (int m = 0; m < history::METRIC_COUNT; ++m) {
+        const char* name = russian ? RU[m] : EN[m];
+        chunk += sep;
+        chunk += name;
+        chunk += russian ? " мин" : " min";
+        chunk += sep;
+        chunk += name;
+        chunk += russian ? " сред" : " avg";
+        chunk += sep;
+        chunk += name;
+        chunk += russian ? " макс" : " max";
+    }
+    chunk += "\r\n";
+    File f = s_fsOk ? LittleFS.open(DAYS_FILE, "r") : File();
+    history::DayRecord r;
+    while (f && f.read(reinterpret_cast<uint8_t*>(&r), sizeof(r)) == sizeof(r)) {
+        char line[200];
+        int len = snprintf(line, sizeof(line), "%04lu-%02lu-%02lu", (unsigned long)(r.date / 10000),
+                           (unsigned long)(r.date / 100 % 100), (unsigned long)(r.date % 100));
+        for (int m = 0; m < history::METRIC_COUNT; ++m) {
+            const int16_t vals[3] = {r.min[m], r.avg[m], r.max[m]};
+            for (int16_t v : vals) {
+                if (len >= (int)sizeof(line) - 12) break;
+                line[len++] = sep;
+                if (v == history::NONE) continue;
+                const int dec = history::scale(history::Metric(m)) > 1 ? 1 : 0;
+                const int start = len;
+                len += snprintf(line + len, sizeof(line) - len, "%.*f", dec, history::decode(v, history::Metric(m)));
+                if (russian && dec) {
+                    for (int k = start; k < len; ++k) {
+                        if (line[k] == '.') line[k] = ',';
+                    }
+                }
+            }
+        }
+        line[len] = '\0';
+        chunk += line;
+        chunk += "\r\n";
+        if (chunk.length() > 1000) {
+            server.sendContent(chunk);
+            chunk = "";
+        }
+    }
+    if (f) f.close();
+    server.sendContent(chunk);
+    server.sendContent("");
+}
+
 static void taskBody(void*) {
     history::Averager avg;
     uint32_t lastSaveMs = millis();
@@ -93,6 +221,7 @@ static void taskBody(void*) {
                 xSemaphoreGive(s_mutex);
             }
         }
+        archiveYesterday(now);
         if (millis() - lastSaveMs >= SAVE_MS) {
             lastSaveMs = millis();
             save();
@@ -112,6 +241,7 @@ void start() {
     s_fsOk = LittleFS.begin(true);
     if (s_fsOk) {
         load();
+        s_lastDay = lastDayInFile();
     } else {
         Serial.println("История: LittleFS не запустилась, храню только до перезагрузки");
     }

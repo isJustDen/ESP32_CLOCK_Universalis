@@ -40,13 +40,18 @@ int parseUpdates(const char* json, size_t len, Message* out, int64_t& lastUpdate
 
     int n = 0;
     for (JsonObjectConst upd : result) {
+        // Места больше нет: остальные не подтверждаем (lastUpdateId не двигаем),
+        // Telegram пришлёт их в следующем опросе. Иначе команды сверх 8 терялись.
+        if (n >= MAX_MESSAGES) {
+            break;
+        }
         const int64_t id = upd["update_id"] | (int64_t)0;
         if (id > lastUpdateId) {
             lastUpdateId = id;
         }
         JsonObjectConst msg = upd["message"];
         const char* text = msg["text"];
-        if (msg.isNull() || text == nullptr || n >= MAX_MESSAGES) {
+        if (msg.isNull() || text == nullptr) {
             continue;  // не текст (фото, стикер) — пропускаем, но update_id учли
         }
         Message& m = out[n++];

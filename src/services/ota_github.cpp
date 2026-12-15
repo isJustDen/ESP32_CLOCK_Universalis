@@ -9,6 +9,7 @@
 #include <WiFi.h>
 
 #include "core/alerts.h"
+#include "fw_version.h"
 #include "core/i18n.h"
 #include "core/settings.h"
 #include "core/state.h"
@@ -45,6 +46,7 @@ static bool httpsOnly(const String& url) {
 
 static void checkTask(void*) {
     char msg[96];
+    s_remote[0] = '\0';  // старый ответ не должен пережить неудачную проверку
     const String url = baseUrl() + "/version.txt";
     if (httpsOnly(url)) {
         NetworkClientSecure client;
@@ -62,14 +64,23 @@ static void checkTask(void*) {
             }
             http.end();
         }
+        // Сравниваем по порядку версий, а не «не совпадает»: иначе своя сборка
+        // новее релиза предлагала бы откат на старую прошивку (разбор 15.12).
+        const fw_version::Offer offer =
+            (code == HTTP_CODE_OK && s_remote[0] != '\0') ? fw_version::offer(AEGIS_VERSION, s_remote)
+                                                          : fw_version::Offer::BadRemote;
+        s_available = offer == fw_version::Offer::Newer || offer == fw_version::Offer::Unknown;
         if (code != HTTP_CODE_OK || s_remote[0] == '\0') {
-            s_available = false;
             snprintf(msg, sizeof(msg), t("Не удалось проверить (код %d)", "Check failed (code %d)"), code);
-        } else if (strcmp(s_remote, AEGIS_VERSION) == 0) {
-            s_available = false;
+        } else if (offer == fw_version::Offer::BadRemote) {
+            snprintf(msg, sizeof(msg), "%s", t("На сервере не версия — адрес обновления неверный?",
+                                               "The server did not return a version — wrong update address?"));
+        } else if (offer == fw_version::Offer::Same) {
             snprintf(msg, sizeof(msg), t("Установлена последняя: %s", "Up to date: %s"), AEGIS_VERSION);
+        } else if (offer == fw_version::Offer::Older) {
+            snprintf(msg, sizeof(msg), t("Установлена %s — новее релиза %s", "Installed %s is newer than release %s"),
+                     AEGIS_VERSION, s_remote);
         } else {
-            s_available = true;
             snprintf(msg, sizeof(msg), t("Есть %s (сейчас %s)", "%s available (now %s)"), s_remote, AEGIS_VERSION);
         }
         setStatus(msg);

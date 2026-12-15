@@ -19,6 +19,7 @@
 #include "services/audio.h"
 #include "services/cam_stream.h"
 #include "services/history_log.h"
+#include "services/web_auth.h"
 #include "services/wake_word.h"
 
 namespace web_server {
@@ -151,10 +152,22 @@ static bool authorized() {
         s_server.send(403, "text/html; charset=utf-8", h);
         return false;
     }
+    // Защита от перебора: после 5 неверных паролей подряд — минута ожидания.
+    const uint32_t wait = web_auth::lockedSeconds();
+    if (wait > 0) {
+        s_server.sendHeader("Retry-After", String(wait));
+        s_server.send(429, "text/plain; charset=utf-8",
+                      t("Слишком много неверных паролей. Подожди минуту.",
+                        "Too many wrong passwords. Wait a minute."));
+        return false;
+    }
     if (!s_server.authenticate("admin", pass.c_str())) {
+        // Первый заход браузера идёт без пароля — это не ошибка, не считаем.
+        if (s_server.hasHeader("Authorization")) web_auth::report(false);
         s_server.requestAuthentication(BASIC_AUTH, "AegisDesk");
         return false;
     }
+    web_auth::report(true);
     return true;
 }
 
@@ -480,6 +493,7 @@ static void handleSettingsGet() {
 static void handleSettingsPost() {
     if (!authorizedPost()) return;
     int changed = 0;
+    String rejected;  // что не сохранили и почему
     for (int i = 0; i < settings::fieldCount(); ++i) {
         const char* name = settings::fieldName(i);
         if (!s_server.hasArg(name)) continue;
@@ -488,6 +502,14 @@ static void handleSettingsPost() {
         if (v.length() == 0) continue;     // пусто — не трогаем
         if (v == "-") v = "";              // «-» — очистить
         if (v == settings::fieldValue(i)) continue;
+        const char* why = "";
+        if (!settings::acceptable(name, v, why)) {
+            rejected += "<br>";
+            rejected += esc(fieldLabel(name));
+            rejected += ": ";
+            rejected += t(why, "the page password must be at least 8 characters");
+            continue;
+        }
         settings::set(name, v);
         Serial.printf("Веб: изменена настройка %s\n", name);  // значение в лог не пишем
         ++changed;
@@ -496,6 +518,12 @@ static void handleSettingsPost() {
     h += t("<h1>Сохранено</h1><div class='card'>Изменено настроек: ",
            "<h1>Saved</h1><div class='card'>Settings changed: ");
     h += changed;
+    if (rejected.length() > 0) {
+        h += "<p class='bad'>";
+        h += t("Не сохранено:", "Not saved:");
+        h += rejected;
+        h += "</p>";
+    }
     h += "</div><p><a href='/settings'>";
     h += t("← К настройкам", "← Back to settings");
     h += F("</a></p></body></html>");
@@ -510,7 +538,10 @@ static bool credentialsOk() {
     const state::Snapshot s = state::get();
     if (s.apActive && s_server.client().localIP() == WiFi.softAPIP()) return true;
     const String pass = settings::get().webPass;
-    return pass.length() > 0 && s_server.authenticate("admin", pass.c_str());
+    if (pass.length() == 0 || web_auth::lockedSeconds() > 0) return false;
+    const bool ok = s_server.authenticate("admin", pass.c_str());
+    if (ok || s_server.hasHeader("Authorization")) web_auth::report(ok);
+    return ok;
 }
 
 static void handleWakeGet() {

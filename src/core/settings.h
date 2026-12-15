@@ -95,6 +95,13 @@ Config get();
 // и сохранить в NVS. false — неизвестное имя.
 bool set(const String& name, const String& value);
 
+// Можно ли сохранить такое значение. Сейчас проверяется только webpass:
+// пустой (страница закрыта) или не короче WEBPASS_MIN символов — короткий
+// пароль страницы, камеры и обновления прошивки подбирается быстро.
+// false — в why объяснение для человека (на русском).
+constexpr unsigned WEBPASS_MIN = 8;
+bool acceptable(const String& name, const String& value, const char*& why);
+
 // Счётчик изменений: задача сети сравнивает его со своим и понимает,
 // что настройки поменялись (переподключиться к Wi-Fi, обновить погоду).
 uint32_t version();

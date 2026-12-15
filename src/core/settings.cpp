@@ -127,7 +127,9 @@ bool set(const String& name, const String& value) {
         prefs.end();
 
         xSemaphoreTake(s_mutex, portMAX_DELAY);
-        s_config.*(f.member) = value;
+        // Пустой пояс = пояс по умолчанию и в памяти: иначе net_task передал бы
+        // в configTzTime пустую строку, и часы ушли бы на UTC (разбор 15.12).
+        s_config.*(f.member) = (name == "tz" && value.length() == 0) ? String(DEFAULT_TZ) : value;
         s_version++;
         xSemaphoreGive(s_mutex);
 
@@ -137,6 +139,15 @@ bool set(const String& name, const String& value) {
         return true;
     }
     return false;
+}
+
+bool acceptable(const String& name, const String& value, const char*& why) {
+    why = "";
+    if (name == "webpass" && value.length() > 0 && value.length() < WEBPASS_MIN) {
+        why = "пароль страницы — не короче 8 символов";
+        return false;
+    }
+    return true;
 }
 
 uint32_t version() {

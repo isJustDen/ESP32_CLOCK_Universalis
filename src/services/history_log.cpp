@@ -11,6 +11,8 @@
 #include <math.h>
 #include <time.h>
 
+#include <algorithm>
+
 #include "core/state.h"
 #include "history.h"
 
@@ -396,17 +398,24 @@ void sendCsv(WebServer& server, uint32_t hours, bool russian) {
         char line[128];
         int len = snprintf(line, sizeof(line), "%04d-%02d-%02d %02d:%02d", lt.tm_year + 1900, lt.tm_mon + 1,
                            lt.tm_mday, lt.tm_hour, lt.tm_min);
-        for (int m = 0; m < history::METRIC_COUNT && len < (int)sizeof(line); ++m) {
+        // Оставляем место под '\0': разделитель затирает конец строки, и если
+        // последнее значение пустое (NONE), без явного '\0' в файл ушёл бы
+        // мусор со стека (разбор 15.12).
+        for (int m = 0; m < history::METRIC_COUNT && len < (int)sizeof(line) - 1; ++m) {
             line[len++] = sep;
+            line[len] = '\0';
             const int16_t v = pts[i].value[m];
             if (v == history::NONE) continue;  // пустая ячейка
             const int dec = history::scale(history::Metric(m)) > 1 ? 1 : 0;
-            len += snprintf(line + len, sizeof(line) - len, "%.*f", dec, history::decode(v, history::Metric(m)));
+            const int w = snprintf(line + len, sizeof(line) - len, "%.*f", dec, history::decode(v, history::Metric(m)));
+            // snprintf возвращает «сколько хотел бы записать»: не выходим за буфер.
+            if (w > 0) len = std::min<int>(len + w, (int)sizeof(line) - 1);
             if (russian && dec) {
                 char* dot = strrchr(line, '.');
                 if (dot != nullptr) *dot = ',';
             }
         }
+        line[std::min<int>(len, (int)sizeof(line) - 1)] = '\0';
         chunk += line;
         chunk += "\r\n";
         if (chunk.length() > 1000) {

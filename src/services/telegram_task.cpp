@@ -487,6 +487,7 @@ static bool pollUpdates(const String& token, int64_t allowedChat) {
     // offset = последний обработанный + 1: Telegram удалит старые обновления.
     const String url = apiUrl(token, "getUpdates") + "?timeout=" + POLL_TIMEOUT_S +
                        "&offset=" + String((long long)(s_lastUpdateId + 1)) +
+                       "&limit=" + String(telegram_data::MAX_MESSAGES) +  // не больше, чем разберём
                        "&allowed_updates=%5B%22message%22%5D";  // ["message"]
     if (!s_http.begin(s_client, url)) {
         return false;
@@ -519,8 +520,12 @@ static bool pollUpdates(const String& token, int64_t allowedChat) {
 
 // Ежедневная сводка в час, заданный настройкой report.
 static void maybeDailyReport(const settings::Config& cfg, int64_t chat) {
-    if (cfg.report.length() == 0) {
+    if (cfg.report.length() == 0 || cfg.report.length() > 2) {
         return;
+    }
+    // Только цифры: toInt() даёт 0 для «off», и сводка шла бы в полночь.
+    for (size_t i = 0; i < cfg.report.length(); ++i) {
+        if (!isdigit(static_cast<unsigned char>(cfg.report[i]))) return;
     }
     const int hour = cfg.report.toInt();
     const time_t now = time(nullptr);

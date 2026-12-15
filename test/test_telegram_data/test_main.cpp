@@ -6,6 +6,8 @@
 // =============================================================================
 
 #include <string.h>
+
+#include <string>
 #include <unity.h>
 
 #include "telegram_data.h"
@@ -41,6 +43,22 @@ static void test_non_text_counted_in_offset() {
     int64_t last = 0;
     TEST_ASSERT_EQUAL(0, parseUpdates(json, strlen(json), m, last));
     TEST_ASSERT_TRUE(last == 555);
+}
+
+static void test_overflow_not_acknowledged() {
+    // 10 команд в одном ответе: разбираем 8, а update_id сдвигаем только до
+    // восьмой. Девятая и десятая придут в следующем опросе, а не потеряются.
+    std::string json = R"({"ok":true,"result":[)";
+    for (int i = 0; i < 10; ++i) {
+        if (i) json += ",";
+        json += R"({"update_id":)" + std::to_string(200 + i) +
+                R"(,"message":{"chat":{"id":42},"text":"/status"}})";
+    }
+    json += "]}";
+    Message m[MAX_MESSAGES];
+    int64_t last = 0;
+    TEST_ASSERT_EQUAL(MAX_MESSAGES, parseUpdates(json.c_str(), json.size(), m, last));
+    TEST_ASSERT_TRUE(last == 200 + MAX_MESSAGES - 1);
 }
 
 static void test_empty_and_error() {
@@ -116,6 +134,7 @@ static int runAll() {
     UNITY_BEGIN();
     RUN_TEST(test_parse_two_messages);
     RUN_TEST(test_non_text_counted_in_offset);
+    RUN_TEST(test_overflow_not_acknowledged);
     RUN_TEST(test_empty_and_error);
     RUN_TEST(test_build_send_message_escapes);
     RUN_TEST(test_command_of);

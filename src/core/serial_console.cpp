@@ -89,7 +89,10 @@ static void execute(String line) {
         String value = sp2 < 0 ? String() : rest.substring(sp2 + 1);
         name.toLowerCase();
         value.trim();
-        if (settings::set(name, value)) {
+        const char* why = "";
+        if (!settings::acceptable(name, value, why)) {
+            Serial.printf("Не сохранено: %s\n", why);
+        } else if (settings::set(name, value)) {
             Serial.printf("Сохранено: %s\n", name.c_str());
         } else {
             Serial.println("Не знаю такой настройки. Есть: ssid, pass, owm, city, cmc, tz, tg, chat, report, webpass, voice, vkey, vol, radio, wake, wakecut, night, nightbri, bri, leds, ledbri, co2asc, quiet, alarm, alarmdays, alarmst, lang, cam, mic, dim, dimbri, co2warn, pmwarn, radmin, away, ota");

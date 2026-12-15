@@ -330,6 +330,7 @@ static void taskBody(void*) {
             const String oldCity = cfg.city;
             const String oldOwm = cfg.owmKey;
             const String oldCmc = cfg.cmcKey;
+            const String oldTz = cfg.tz;
             const bool wifiChanged = fresh.wifiSsid != cfg.wifiSsid || fresh.wifiPass != cfg.wifiPass;
             cfg = fresh;
             cfgVersion = settings::version();
@@ -337,7 +338,7 @@ static void taskBody(void*) {
                 startWifi(cfg);
                 lastWifiTryMs = now;
             }
-            if (sntpStarted) {
+            if (sntpStarted && cfg.tz != oldTz) {  // только если пояс сменился
                 configTzTime(cfg.tz.c_str(), "pool.ntp.org", "time.google.com");
             }
             // Скачать заново, только если сменились город или ключи

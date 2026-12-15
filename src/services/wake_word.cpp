@@ -203,11 +203,18 @@ static void taskBody(void*) {
     static int16_t samples[STEP_SAMPLES];
     int8_t features[wake_detect::FEATURE_SIZE];
     uint32_t cfgVersion = settings::version();
+    String lastCut = settings::get().wakeCut;
     for (;;) {
         // Поменяли порог (wakecut) — перечитать модель с новым порогом.
+        // Другие настройки (громкость сохраняется после каждого поворота)
+        // модель не трогают: перезагрузка сбрасывала бы распознавание.
         if (settings::version() != cfgVersion) {
             cfgVersion = settings::version();
-            s_reload = true;
+            const String cut = settings::get().wakeCut;
+            if (cut != lastCut) {
+                lastCut = cut;
+                s_reload = true;
+            }
         }
         if (s_reload && !s_uploading) {
             s_reload = false;

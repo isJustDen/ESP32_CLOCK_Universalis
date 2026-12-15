@@ -218,7 +218,13 @@ static void serviceCo2(bool present, uint32_t measuringMs, int& ascApplied) {
         return;
     }
     const int ascWanted = settings::get().co2Asc == "0" ? 0 : 1;
-    if (ascApplied != ascWanted && scd40::setAutoCalibration(ascWanted == 1)) {
+    if (ascApplied != ascWanted) {
+        // Считаем применённым и при отказе датчика: иначе каждую секунду
+        // SCD40 останавливался бы и перезапускался (ни одного замера CO₂,
+        // шина I2C занята). Повторим после перезапуска датчика или смены настройки.
+        if (!scd40::setAutoCalibration(ascWanted == 1)) {
+            Serial.println("CO₂: датчик не принял настройку автокалибровки");
+        }
         ascApplied = ascWanted;
     }
     const uint16_t target = s_co2CalTarget;
@@ -271,7 +277,10 @@ static void taskBody(void*) {
     threshold_alert::Alert pmAlert(35.0f, 25.0f);
     // Пороги можно сменить с экрана и в вебе (co2warn, pmwarn, radmin):
     // перечитываем, когда меняются настройки.
-    uint32_t thresholdsVersion = 0;
+    // UINT32_MAX — «ещё не читали»: settings::version() после загрузки равна 0,
+    // и с начальным 0 сохранённые пороги и «нет дома» не применялись до первой
+    // правки любой настройки (разбор 15.12).
+    uint32_t thresholdsVersion = UINT32_MAX;
     bool away = false;
     presence::Watch presenceWatch;
     PowerWatch power;

@@ -81,6 +81,10 @@ PIPER_VOICE_EN = os.environ.get("AEGIS_PIPER_VOICE_EN", str(HERE / "voices" / "e
 LLM_ENABLED = os.environ.get("AEGIS_LLM", "0") == "1"
 LLM_MODEL = os.environ.get("AEGIS_LLM_MODEL", "claude-opus-5-5")
 
+# Самая длинная запись с часов — до 9 с (около 290 КБ). 2 МБ — с большим запасом,
+# но не даёт одному запросу съесть память компьютера.
+MAX_AUDIO_BYTES = 2 * 1024 * 1024
+
 TTS_DIR = HERE / "tts"
 TTS_KEEP = 20  # сколько последних ответов хранить
 
@@ -244,7 +248,19 @@ app = FastAPI(title="AegisDesk voice")
 async def api_voice(request: Request, x_key: str = Header(default=""), x_lang: str = Header(default="ru")):
     if not hmac.compare_digest(x_key.encode("utf-8"), AEGIS_KEY.encode("utf-8")):
         raise HTTPException(status_code=401, detail="bad key")
-    wav_bytes = await request.body()
+    # Не больше MAX_AUDIO_BYTES: читаем кусками и обрываем, чтобы огромный
+    # запрос не занял всю память компьютера.
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > MAX_AUDIO_BYTES:
+        raise HTTPException(status_code=413, detail="audio too long")
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_AUDIO_BYTES:
+            raise HTTPException(status_code=413, detail="audio too long")
+        chunks.append(chunk)
+    wav_bytes = b"".join(chunks)
     if len(wav_bytes) < 1000:
         raise HTTPException(status_code=400, detail="empty audio")
 

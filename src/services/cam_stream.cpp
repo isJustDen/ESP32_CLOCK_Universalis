@@ -11,6 +11,7 @@
 #include "core/settings.h"
 #include "core/state.h"
 #include "services/camera.h"
+#include "services/web_auth.h"
 #include "telegram_data.h"
 
 namespace cam_stream {
@@ -79,8 +80,16 @@ static bool allowed(NetworkClient& c, const String& auth) {
         replyText(c, 403, "Forbidden", "Задай пароль страницы: set webpass твой_пароль");
         return false;
     }
+    // Общая с веб-страницей защита от перебора пароля.
+    if (web_auth::lockedSeconds() > 0) {
+        replyText(c, 429, "Too Many Requests", "Слишком много неверных паролей. Подожди минуту.");
+        return false;
+    }
     // Basic: «Basic base64(admin:пароль)».
-    if (auth != "Basic " + base64::encode("admin:" + pass)) {
+    const bool ok = auth == "Basic " + base64::encode("admin:" + pass);
+    if (!ok && auth.length() > 0) web_auth::report(false);  // без заголовка — не попытка
+    if (ok) web_auth::report(true);
+    if (!ok) {
         reply(c, 401, "Unauthorized", "text/plain; charset=utf-8", String("Нужен пароль"),
               "WWW-Authenticate: Basic realm=\"AegisDesk\"\r\n");
         return false;

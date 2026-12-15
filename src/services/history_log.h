@@ -62,4 +62,10 @@ size_t size();
 // отрезок кончается «сейчас». Возвращает, сколько отрезков с данными.
 size_t series(history::Metric metric, uint32_t hours, float* out, size_t count);
 
+// То же из архива по дням (/days.bin) — для графика за месяц и год:
+// последние days суток (вчера и раньше) на count отрезков; out[i] — среднее
+// суточных средних. lo и hi — самый низкий и высокий за период (из
+// суточных мин и макс), NAN — данных нет. Возвращает число отрезков с данными.
+size_t daySeries(history::Metric metric, uint32_t days, float* out, size_t count, float& lo, float& hi);
+
 }  // namespace history_log

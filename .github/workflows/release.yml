@@ -1,0 +1,50 @@
+# Сборка релиза прошивки для обновления «одной кнопкой» (services/ota_github).
+#
+# Что делает: при метке vX.Y (git tag v2.1 && git push origin v2.1) собирает
+#   прошивку и выкладывает в релиз GitHub два файла: firmware.bin и
+#   version.txt. Часы берут их по адресу
+#   .../releases/latest/download/<файл>.
+# Почему так: прошивку не нужно собирать и загружать руками; версия в
+#   version.txt та же, что впишет tools/fw_version.py при сборке.
+# Ключей и паролей в сборке нет: secrets.h необязателен, всё задаётся
+#   на самих часах.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write  # создать релиз и приложить файлы
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # нужны метки для git describe
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Кэш PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('platformio.ini') }}
+      - name: Установить PlatformIO
+        run: pip install platformio
+      - name: Собрать прошивку
+        run: pio run -e aegisdesk
+      - name: Файлы релиза
+        run: |
+          mkdir out
+          cp .pio/build/aegisdesk/firmware.bin out/firmware.bin
+          git describe --tags --always --dirty > out/version.txt
+          cat out/version.txt
+      - name: Релиз
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" out/firmware.bin out/version.txt \
+            --title "${GITHUB_REF_NAME}" --generate-notes

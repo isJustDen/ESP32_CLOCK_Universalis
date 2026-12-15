@@ -48,6 +48,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 
 from rules import Answer, understand
+from rules_en import understand as understand_en
 
 # --- Настройки из переменных окружения (или файла .env, см. README) ----------------
 HERE = Path(__file__).parent
@@ -75,6 +76,8 @@ if len(AEGIS_KEY) < 8:
     )
 WHISPER_MODEL = os.environ.get("AEGIS_WHISPER_MODEL", "small")
 PIPER_VOICE = os.environ.get("AEGIS_PIPER_VOICE", str(HERE / "voices" / "ru_RU-irina-medium.onnx"))
+# Английский голос (часы с lang en). Нет файла — отвечаем русским голосом.
+PIPER_VOICE_EN = os.environ.get("AEGIS_PIPER_VOICE_EN", str(HERE / "voices" / "en_US-lessac-medium.onnx"))
 LLM_ENABLED = os.environ.get("AEGIS_LLM", "0") == "1"
 LLM_MODEL = os.environ.get("AEGIS_LLM_MODEL", "claude-opus-5-5")
 
@@ -111,10 +114,10 @@ def wav_to_float(wav_bytes: bytes) -> np.ndarray:
     return audio.astype(np.float32)
 
 
-def transcribe(wav_bytes: bytes) -> str:
+def transcribe(wav_bytes: bytes, lang: str = "ru") -> str:
     segments, _ = whisper.transcribe(
         wav_to_float(wav_bytes),
-        language="ru",
+        language=lang,
         beam_size=1,
         vad_filter=True,  # отрезать тишину по краям
     )
@@ -126,14 +129,21 @@ from piper_tts import PiperVoice  # noqa: E402
 
 log.info("Загружаю голос %s...", PIPER_VOICE)
 voice = PiperVoice.load(PIPER_VOICE)
+voice_en = None
+if Path(PIPER_VOICE_EN).exists():
+    log.info("Загружаю английский голос %s...", PIPER_VOICE_EN)
+    voice_en = PiperVoice.load(PIPER_VOICE_EN)
+else:
+    log.info("Английского голоса нет (%s): по-английски ответит русский голос", PIPER_VOICE_EN)
 
 
-def synthesize(text: str) -> str:
+def synthesize(text: str, lang: str = "ru") -> str:
     """Озвучить текст, вернуть имя файла в TTS_DIR."""
     TTS_DIR.mkdir(exist_ok=True)
     name = f"{int(time.time())}-{uuid.uuid4().hex[:6]}.wav"
+    speaker = voice_en if lang == "en" and voice_en is not None else voice
     with wave.open(str(TTS_DIR / name), "wb") as wav_file:
-        voice.synthesize_wav(text, wav_file)
+        speaker.synthesize_wav(text, wav_file)
     # Старые ответы удаляем, чтобы папка не росла.
     files = sorted(TTS_DIR.glob("*.wav"))
     for old in files[:-TTS_KEEP]:
@@ -149,6 +159,14 @@ SYSTEM_PROMPT = (
     "как их удобно произносить. Если в вопросе нужны показания комнаты "
     "(воздух, температура, радиация, погода), бери их из данных часов, "
     "которые приложены к вопросу. Если не знаешь ответа — так и скажи."
+)
+SYSTEM_PROMPT_EN = (
+    "You are the voice assistant of the AegisDesk desk clock. The answer will be "
+    "spoken through a small speaker, so reply in English in one or two short "
+    "sentences, without lists, markup, links or emoji. Write numbers the way "
+    "they are easy to say. If the question needs room readings (air, "
+    "temperature, radiation, weather), take them from the clock data attached "
+    "to the question. If you don't know the answer, say so."
 )
 
 llm = None
@@ -166,9 +184,11 @@ else:
     log.info("Свободные вопросы выключены (AEGIS_LLM=1, чтобы включить)")
 
 
-def ask_llm(question: str, state: dict | None) -> str:
+def ask_llm(question: str, state: dict | None, lang: str = "ru") -> str:
+    en = lang == "en"
     if llm is None:
-        return "Я понимаю только команды: радио, громкость, время, воздух, радиация и погода."
+        return ("I only understand commands: radio, volume, time, air, radiation and weather." if en else
+                "Я понимаю только команды: радио, громкость, время, воздух, радиация и погода.")
     import anthropic
 
     context = json.dumps(state or {}, ensure_ascii=False)
@@ -181,27 +201,28 @@ def ask_llm(question: str, state: dict | None) -> str:
             # Если модель откажется отвечать, запрос сам повторится на другой модели.
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",
-            system=SYSTEM_PROMPT,
+            system=SYSTEM_PROMPT_EN if en else SYSTEM_PROMPT,
             messages=[{
                 "role": "user",
-                "content": f"Данные часов: {context}\n\nВопрос: {question}",
+                "content": (f"Clock data: {context}\n\nQuestion: {question}" if en else
+                            f"Данные часов: {context}\n\nВопрос: {question}"),
             }],
         )
     except anthropic.AuthenticationError:
         log.warning("Claude: нет ключа или он неверный")
-        return "Не настроен ключ языковой модели."
+        return "The language model key is not set." if en else "Не настроен ключ языковой модели."
     except anthropic.RateLimitError:
-        return "Языковая модель сейчас перегружена, спроси чуть позже."
+        return "The language model is busy, ask a bit later." if en else "Языковая модель сейчас перегружена, спроси чуть позже."
     except anthropic.APIStatusError as e:
         log.warning("Claude: ошибка %s", e.status_code)
-        return "Языковая модель ответила ошибкой."
+        return "The language model returned an error." if en else "Языковая модель ответила ошибкой."
     except anthropic.APIConnectionError:
-        return "Нет связи с языковой моделью."
+        return "No connection to the language model." if en else "Нет связи с языковой моделью."
 
     if response.stop_reason == "refusal":
-        return "На этот вопрос я не отвечу."
+        return "I won't answer that one." if en else "На этот вопрос я не отвечу."
     text = " ".join(b.text for b in response.content if b.type == "text").strip()
-    return text or "Не знаю, что ответить."
+    return text or ("I don't know what to say." if en else "Не знаю, что ответить.")
 
 
 # --- Показания часов -----------------------------------------------------------------------
@@ -220,27 +241,29 @@ app = FastAPI(title="AegisDesk voice")
 
 
 @app.post("/api/voice")
-async def api_voice(request: Request, x_key: str = Header(default="")):
+async def api_voice(request: Request, x_key: str = Header(default=""), x_lang: str = Header(default="ru")):
     if not hmac.compare_digest(x_key.encode("utf-8"), AEGIS_KEY.encode("utf-8")):
         raise HTTPException(status_code=401, detail="bad key")
     wav_bytes = await request.body()
     if len(wav_bytes) < 1000:
         raise HTTPException(status_code=400, detail="empty audio")
 
+    # Язык берём из заголовка X-Lang (часы шлют язык своего экрана).
+    lang = "en" if x_lang.strip().lower().startswith("en") else "ru"
     t0 = time.time()
     try:
-        heard = transcribe(wav_bytes)
+        heard = transcribe(wav_bytes, lang)
     except (wave.Error, ValueError, EOFError) as e:
         raise HTTPException(status_code=400, detail=f"bad wav: {e}")
     t1 = time.time()
     state = fetch_state(request.client.host) if request.client else None
 
-    answer = understand(heard, state)
+    answer = (understand_en if lang == "en" else understand)(heard, state)
     if answer is None:
-        answer = Answer(ask_llm(heard, state))
+        answer = Answer(ask_llm(heard, state, lang))
     t2 = time.time()
 
-    audio_name = synthesize(answer.reply)
+    audio_name = synthesize(answer.reply, lang)
     t3 = time.time()
     log.info("«%s» -> «%s» %s | распознавание %.1f с, ответ %.1f с, голос %.1f с",
              heard, answer.reply, answer.action, t1 - t0, t2 - t1, t3 - t2)
@@ -265,7 +288,7 @@ def tts_file(name: str):
 
 @app.get("/")
 def health():
-    return {"ok": True, "llm": LLM_ENABLED, "whisper": WHISPER_MODEL}
+    return {"ok": True, "llm": LLM_ENABLED, "whisper": WHISPER_MODEL, "english_voice": voice_en is not None}
 
 
 if __name__ == "__main__":

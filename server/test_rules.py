@@ -51,3 +51,31 @@ def test_free_question_goes_to_llm():
 
 def test_no_state():
     assert "не могу" in understand("какой воздух", None).reply.lower()
+
+
+# --- Английские правила (rules_en.py) ---
+from rules_en import understand as understand_en  # noqa: E402
+
+
+def test_en_radio_and_volume():
+    assert understand_en("Turn on the radio", STATE).action == "radio_on"
+    assert understand_en("stop the music", STATE).action == "radio_off"
+    a = understand_en("play station number 3", STATE)
+    assert (a.action, a.value) == ("radio_on", 3)
+    assert understand_en("next station", STATE).action == "radio_next"
+    a = understand_en("volume fifteen", STATE)
+    assert (a.action, a.value) == ("volume", 15)
+    assert understand_en("louder please", STATE).value == 13
+
+
+def test_en_time_and_sensors():
+    now = datetime(2026, 12, 13, 9, 5)
+    assert understand_en("what time is it", STATE, now).reply == "It is 9:05."
+    assert "December 13" in understand_en("what is the date today", STATE, now).reply
+    assert "650" in understand_en("how is the air?", STATE).reply
+    assert "11" in understand_en("radiation level", STATE).reply
+    assert "-12" in understand_en("what's the weather", STATE).reply
+
+
+def test_en_free_question():
+    assert understand_en("tell me a joke about programmers", STATE) is None

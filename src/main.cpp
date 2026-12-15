@@ -57,6 +57,7 @@
 #include "services/led_strip.h"
 #include "services/night_mode.h"
 #include "services/net_task.h"
+#include "services/ota_github.h"
 #include "services/telegram_task.h"
 #include "services/voice.h"
 #include "services/web_server.h"
@@ -71,7 +72,7 @@ void setup() {
     delay(1500);
 
     Serial.println();
-    Serial.println("AegisDesk v2: этап 9 (новый интерфейс, два языка)");
+    Serial.println("AegisDesk v2: этап 9 (новый интерфейс, два языка), версия " AEGIS_VERSION);
 
     board_info::printReport();
     board_info::testPsram();

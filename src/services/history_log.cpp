@@ -296,6 +296,64 @@ size_t series(history::Metric metric, uint32_t hours, float* out, size_t count) 
     return filled;
 }
 
+// Полдень даты YYYYMMDD по местному времени: разница двух полдней / 86400 —
+// целое число суток даже при переходе на летнее время.
+static time_t noonOf(uint32_t date) {
+    struct tm t = {};
+    t.tm_year = static_cast<int>(date / 10000) - 1900;
+    t.tm_mon = static_cast<int>(date / 100 % 100) - 1;
+    t.tm_mday = static_cast<int>(date % 100);
+    t.tm_hour = 12;
+    t.tm_isdst = -1;
+    return mktime(&t);
+}
+
+size_t daySeries(history::Metric metric, uint32_t days, float* out, size_t count, float& lo, float& hi) {
+    static constexpr size_t MAX_COUNT = 200;
+    if (count > MAX_COUNT) count = MAX_COUNT;
+    float sum[MAX_COUNT] = {};
+    uint16_t num[MAX_COUNT] = {};
+    for (size_t i = 0; i < count; ++i) out[i] = NAN;
+    lo = NAN;
+    hi = NAN;
+    const time_t now = time(nullptr);
+    if (!s_fsOk || count == 0 || days == 0 || now < MIN_VALID_TIME) return 0;
+    struct tm today;
+    localtime_r(&now, &today);
+    const time_t todayNoon = noonOf(dateNumber(today));
+
+    File f = LittleFS.open(DAYS_FILE, "r");
+    if (!f) return 0;
+    // Нужны только последние days записей (по одной на сутки): с них и читаем.
+    const size_t n = f.size() / sizeof(history::DayRecord);
+    if (n > days) f.seek((n - days) * sizeof(history::DayRecord));
+    history::DayRecord r;
+    while (f.read(reinterpret_cast<uint8_t*>(&r), sizeof(r)) == sizeof(r)) {
+        if (r.avg[metric] == history::NONE) continue;
+        const long ago = lroundf(static_cast<float>(difftime(todayNoon, noonOf(r.date))) / 86400.0f);
+        if (ago < 1 || ago > static_cast<long>(days)) continue;
+        // Сутки «ago дней назад» → отрезок; самый правый — вчера.
+        const size_t idx = static_cast<size_t>((days - ago) * count / days);
+        if (idx >= count) continue;
+        sum[idx] += history::decode(r.avg[metric], metric);
+        ++num[idx];
+        const float dmin = history::decode(r.min[metric], metric);
+        const float dmax = history::decode(r.max[metric], metric);
+        if (isnan(lo) || dmin < lo) lo = dmin;
+        if (isnan(hi) || dmax > hi) hi = dmax;
+    }
+    f.close();
+
+    size_t filled = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (num[i] > 0) {
+            out[i] = sum[i] / num[i];
+            ++filled;
+        }
+    }
+    return filled;
+}
+
 // Копия точек за последние hours часов (в PSRAM, освободить heap_caps_free).
 // Копируем под мьютексом, чтобы не держать его, пока данные медленно уходят
 // по Wi-Fi. n = 0 — точек нет (указатель всё равно надо освободить).

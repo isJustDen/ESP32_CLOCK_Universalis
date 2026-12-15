@@ -26,7 +26,12 @@ python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 python -m piper_tts.download_voices ru_RU-irina-medium --data-dir voices
+python -m piper_tts.download_voices en_US-lessac-medium --data-dir voices
 ```
+
+Второй голос (английский) нужен, только если на часах выбран язык en (`set lang en`):
+тогда часы спрашивают по-английски, сервер распознаёт и отвечает по-английски.
+Без него английский ответ прочитает русский голос.
 
 Первый запуск скачает модель распознавания (`small`, около 500 МБ), это один раз.
 
@@ -100,5 +105,6 @@ curl http://localhost:8765/
 | `AEGIS_PORT` | 8765 | порт |
 | `AEGIS_WHISPER_MODEL` | small | `base` быстрее, `medium` точнее |
 | `AEGIS_PIPER_VOICE` | voices/ru_RU-irina-medium.onnx | голос (есть ещё denis, dmitri, ruslan) |
+| `AEGIS_PIPER_VOICE_EN` | voices/en_US-lessac-medium.onnx | английский голос (для часов с `lang en`) |
 | `AEGIS_LLM` | 0 | 1 — свободные вопросы через Claude |
 | `AEGIS_LLM_MODEL` | claude-opus-5-5 | модель Claude |

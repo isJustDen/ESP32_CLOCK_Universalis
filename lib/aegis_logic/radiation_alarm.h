@@ -61,6 +61,9 @@ public:
 
     bool active() const { return active_; }
 
+    // Нижняя граница порога (настройка radmin). Тревога не сбрасывается.
+    void setMinThreshold(float urh) { cfg_.minThreshold = urh; }
+
 private:
     AlarmConfig cfg_;
     bool active_ = false;

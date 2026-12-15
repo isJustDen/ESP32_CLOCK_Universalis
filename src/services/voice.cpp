@@ -10,6 +10,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 
+#include "core/i18n.h"
 #include "core/settings.h"
 #include "core/state.h"
 #include "services/audio.h"
@@ -95,6 +96,8 @@ static void process(const Job& job) {
     if (cfg.voiceKey.length() > 0) {
         http.addHeader("X-Key", cfg.voiceKey);
     }
+    // Язык экрана = язык вопроса: сервер распознаёт и отвечает на нём.
+    http.addHeader("X-Lang", i18n::en() ? "en" : "ru");
     const uint32_t t0 = millis();
     const int code = http.POST(job.wav, job.size);
     if (code != HTTP_CODE_OK) {

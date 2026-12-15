@@ -18,6 +18,8 @@
 #include "pins.h"
 #include "airing.h"
 #include "radiation_alarm.h"
+#include "presence.h"
+#include "services/telegram_task.h"
 #include "threshold_alert.h"
 #include <Preferences.h>
 #include <esp_system.h>
@@ -150,6 +152,27 @@ private:
 // Раз в час фон пишется в NVS (раздел настроек, ключи «rad»). После включения,
 // как только известно время, он берётся обратно, если ему меньше суток.
 // Иначе после отключения света первый час порог был бы грубым (30 мкР/ч).
+// Пороги тревог из настроек. Пусто или чушь — значение по умолчанию,
+// за пределами разумного — обрезаем (опечатка не должна выключить тревогу).
+struct Thresholds {
+    float co2;
+    float pm;
+    float radMin;
+};
+
+static float settingOr(const String& v, float def, float lo, float hi) {
+    if (v.length() == 0) return def;
+    const float x = v.toFloat();
+    if (x <= 0.0f) return def;
+    return x < lo ? lo : (x > hi ? hi : x);
+}
+
+static Thresholds readThresholds(const settings::Config& cfg) {
+    return Thresholds{settingOr(cfg.co2Warn, 1200.0f, 600.0f, 5000.0f),
+                      settingOr(cfg.pmWarn, 35.0f, 5.0f, 500.0f),
+                      settingOr(cfg.radMin, 30.0f, 15.0f, 200.0f)};
+}
+
 static constexpr time_t MIN_VALID_TIME = 1735689600;   // 2025 год
 static constexpr uint32_t BASELINE_SAVE_MS = 3600UL * 1000UL;
 static constexpr time_t BASELINE_MAX_AGE_S = 24 * 3600;
@@ -246,6 +269,11 @@ static void taskBody(void*) {
     // CO₂ 1200/1000 ppm (ТЗ: выше 1200 — плохо), PM2.5 35/25 мкг/м³ (ВОЗ: 35 — плохо).
     threshold_alert::Alert co2Alert(1200.0f, 1000.0f);
     threshold_alert::Alert pmAlert(35.0f, 25.0f);
+    // Пороги можно сменить с экрана и в вебе (co2warn, pmwarn, radmin):
+    // перечитываем, когда меняются настройки.
+    uint32_t thresholdsVersion = 0;
+    bool away = false;
+    presence::Watch presenceWatch;
     PowerWatch power;
     uint32_t lastLogMs = millis();
     int ascApplied = -1;
@@ -288,6 +316,21 @@ static void taskBody(void*) {
         serviceCo2(scdSlot.present, now - scdSinceMs, ascApplied);
         }  // замок шины снят
 
+        // --- Пороги тревог и «нет дома» из настроек ---
+        if (settings::version() != thresholdsVersion) {
+            thresholdsVersion = settings::version();
+            const settings::Config cfg = settings::get();
+            const Thresholds th = readThresholds(cfg);
+            // Отбой чуть ниже порога, чтобы тревога не мигала на границе.
+            co2Alert.setThresholds(th.co2, th.co2 - 200.0f);
+            pmAlert.setThresholds(th.pm, th.pm * 0.7f);
+            alarm.setMinThreshold(th.radMin);
+            const bool nowAway = cfg.away == "1";
+            if (nowAway && !away) presenceWatch.reset();
+            away = nowAway;
+            state::modify([&](state::Snapshot& s) { s.away = nowAway; });
+        }
+
         // --- Радиация: тревога и собственный фон ---
         const radiation::Event ev = alarm.update(now, rad.dynamicUrh, baseline.value());
         // Во время тревоги фон не учим, иначе загрязнение поднимет порог.
@@ -308,6 +351,7 @@ static void taskBody(void*) {
                            "☢️ RADIATION: %.1f µR/h, above the %.1f threshold for 3 minutes. "
                            "Leave the room, check the source."),
                           rad.dynamicUrh, threshold);
+            if (away) telegram_task::requestPhoto();
         } else if (ev == radiation::Event::AlarmCleared) {
             alerts::post(t("✅ Радиация: норма восстановлена, %.1f мкР/ч", "✅ Radiation back to normal, %.1f µR/h"),
                          rad.dynamicUrh);
@@ -350,6 +394,9 @@ static void taskBody(void*) {
         } else if (co2Ev == threshold_alert::Event::Started) {
             alerts::info(t("⚠️ CO₂ %.0f ppm уже 5 минут. Проветрить.", "⚠️ CO₂ %.0f ppm for 5 minutes. Air the room."),
                          air.co2Ppm);
+        }
+        if (co2Ev == threshold_alert::Event::Started && away) {
+            telegram_task::requestPhoto();
         } else if (co2Ev == threshold_alert::Event::Cleared) {
             alerts::info(t("✅ CO₂ в норме: %.0f ppm", "✅ CO₂ is normal: %.0f ppm"), air.co2Ppm);
         }
@@ -358,8 +405,18 @@ static void taskBody(void*) {
             alerts::info(t("⚠️ Пыль PM2.5 %.0f мкг/м³ уже 5 минут. Закрыть окно, включить очиститель.",
                            "⚠️ Dust PM2.5 %.0f µg/m³ for 5 minutes. Close the window, turn on the purifier."),
                          air.pm25);
+            if (away) telegram_task::requestPhoto();
         } else if (pmEv == threshold_alert::Event::Cleared) {
             alerts::info(t("✅ Пыль в норме: PM2.5 %.0f мкг/м³", "✅ Dust is normal: PM2.5 %.0f µg/m³"), air.pm25);
+        }
+        // «Нет дома»: CO₂ растёт — похоже, в комнате кто-то есть.
+        if (away && presenceWatch.update(now, air.co2Ppm)) {
+            alerts::post(t("🚪 Нет дома, а CO₂ вырос на %.0f ppm за полчаса (сейчас %.0f): похоже, в комнате "
+                           "кто-то есть.",
+                           "🚪 Away mode, but CO₂ rose by %.0f ppm in half an hour (now %.0f): someone seems "
+                           "to be in the room."),
+                         presenceWatch.lastRise(), air.co2Ppm);
+            telegram_task::requestPhoto();
         }
         // Проветривание: подсказать, когда закрыть окно.
         if (airingWatch.update(now, air.co2Ppm, air.temperatureC) == airing::Event::CanClose) {

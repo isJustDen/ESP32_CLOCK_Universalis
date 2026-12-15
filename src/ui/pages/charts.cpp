@@ -50,14 +50,30 @@ static struct {
     lv_chart_series_t* warnSer;
     lv_chart_series_t* badSer;
     lv_obj_t* metricBtn[METRIC_COUNT];
-    lv_obj_t* periodBtn[2];
+    lv_obj_t* periodBtn;   // одна кнопка: 24ч → 7д → 30д → год → 24ч
     lv_obj_t* stats;
     lv_obj_t* empty;
     int metric;
-    int period;          // 0 — сутки, 1 — неделя
+    int period;          // индекс в PERIODS
     uint32_t drawnMs;
     bool dirty;
 } C;
+
+// Периоды графика. 30 дней и год — из архива по дням (суточные средние),
+// остальные — из недельной истории (точка раз в 5 минут).
+struct ChartPeriod {
+    const char* ru;
+    const char* en;
+    uint32_t hours;  // 0 — из архива по дням
+    uint32_t days;
+};
+static const ChartPeriod PERIODS[] = {
+    {"24ч", "24h", 24, 0},
+    {"7д", "7d", 168, 0},
+    {"30д", "30d", 0, 30},
+    {"год", "year", 0, 365},
+};
+static constexpr int PERIOD_COUNT = sizeof(PERIODS) / sizeof(PERIODS[0]);
 
 static void styleToggle(lv_obj_t* b, bool on) {
     lv_obj_set_style_bg_color(b, on ? theme::accent() : theme::cardHi(), 0);
@@ -67,16 +83,29 @@ static void styleToggle(lv_obj_t* b, bool on) {
 static void redraw() {
     const ChartMetric& m = METRICS[C.metric];
     for (int i = 0; i < METRIC_COUNT; ++i) styleToggle(C.metricBtn[i], i == C.metric);
-    for (int i = 0; i < 2; ++i) styleToggle(C.periodBtn[i], i == C.period);
+    const ChartPeriod& per = PERIODS[C.period];
+    lv_label_set_text_fmt(lv_obj_get_child(C.periodBtn, 0), "%s " LV_SYMBOL_LOOP, t(per.ru, per.en));
+    styleToggle(C.periodBtn, true);
 
+    // Месяц — 30 точек (по суткам), год — 96 отрезков по ~4 дня.
+    const size_t points = per.days == 0 ? POINTS : (per.days < POINTS ? per.days : POINTS);
+    lv_chart_set_point_count(C.chart, points);
     static float values[POINTS];
-    const size_t filled = history_log::series(m.metric, C.period == 0 ? 24 : 168, values, POINTS);
+    float dayLo = NAN, dayHi = NAN;
+    const size_t filled = per.days == 0
+                              ? history_log::series(m.metric, per.hours, values, points)
+                              : history_log::daySeries(m.metric, per.days, values, points, dayLo, dayHi);
     lv_obj_set_hidden(C.empty, filled > 0);
+    lv_label_set_text(C.empty, per.days == 0
+                                   ? t("Истории пока нет: точка раз в 5 минут, нужно точное время",
+                                       "No history yet: one point per 5 minutes, needs the correct time")
+                                   : t("Архив по дням пока пуст: первая точка — после полуночи",
+                                       "The daily archive is empty: the first point comes after midnight"));
 
     // Масштаб: целые для графика (у десятичных показателей — x10).
     const float k = m.decimals > 0 ? 10.0f : 1.0f;
     float lo = INFINITY, hi = -INFINITY, last = NAN;
-    for (size_t i = 0; i < POINTS; ++i) {
+    for (size_t i = 0; i < points; ++i) {
         if (isnan(values[i])) continue;
         lo = fminf(lo, values[i]);
         hi = fmaxf(hi, values[i]);
@@ -94,7 +123,7 @@ static void redraw() {
                             (int32_t)ceilf((top + pad) * k));
 
     lv_chart_set_series_color(C.chart, C.ser, lv_color_hex(m.color));
-    for (size_t i = 0; i < POINTS; ++i) {
+    for (size_t i = 0; i < points; ++i) {
         lv_chart_set_series_value_by_id(C.chart, C.ser, i,
                                         isnan(values[i]) ? LV_CHART_POINT_NONE : (int32_t)lroundf(values[i] * k));
         lv_chart_set_series_value_by_id(C.chart, C.warnSer, i,
@@ -105,7 +134,12 @@ static void redraw() {
     lv_chart_refresh(C.chart);
 
     const char* unit = t(m.unitRu, m.unitEn);
-    if (filled > 0) {
+    if (filled > 0 && per.days > 0) {
+        // Архив: линия — суточные средние, а мин/макс — настоящие крайние значения.
+        lv_label_set_text_fmt(C.stats, t("мин %.*f   макс %.*f %s   (линия — среднее за сутки)",
+                                         "min %.*f   max %.*f %s   (line = daily average)"),
+                              m.decimals, dayLo, m.decimals, dayHi, unit);
+    } else if (filled > 0) {
         lv_label_set_text_fmt(C.stats, t("мин %.*f   макс %.*f   сейчас %.*f %s",
                                          "min %.*f   max %.*f   now %.*f %s"),
                               m.decimals, lo, m.decimals, hi, m.decimals, last, unit);
@@ -126,8 +160,8 @@ static void metricCb(lv_event_t* e) {
     refreshCharts();
 }
 
-static void periodCb(lv_event_t* e) {
-    C.period = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
+static void periodCb(lv_event_t*) {
+    C.period = (C.period + 1) % PERIOD_COUNT;
     C.dirty = true;
     refreshCharts();
 }
@@ -150,8 +184,7 @@ void buildCharts(lv_obj_t* tile) {
     }
     lv_obj_t* spacer = theme::box(row, 1, 1);
     lv_obj_set_flex_grow(spacer, 1);
-    C.periodBtn[0] = toggle(row, t("24ч", "24h"), periodCb, 0);
-    C.periodBtn[1] = toggle(row, t("7д", "7d"), periodCb, 1);
+    C.periodBtn = toggle(row, t("24ч", "24h"), periodCb, 0);
 
     lv_obj_t* card = theme::cardBox(tile, 456, 184);
     lv_obj_align(card, LV_ALIGN_TOP_MID, 0, 48);

@@ -1,4 +1,2 @@
-# Ключи и пароли никогда не попадают в git.
-# (Правило здесь, а не в корневом .gitignore: PlatformIO в VS Code
-#  перезаписывает корневой .gitignore своим шаблоном.)
-**/secrets.h
+# Версия прошивки, создаётся при сборке (tools/fw_version.py)
+aegis_version.h

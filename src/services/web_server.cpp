@@ -11,6 +11,7 @@
 #include <math.h>
 
 #include "audio_dsp.h"
+#include "services/ota_github.h"
 #include "core/i18n.h"
 #include "core/settings.h"
 #include "core/state.h"
@@ -374,6 +375,11 @@ static const FieldLabel FIELD_LABELS[] = {
     {"dim", "Притушить экран через N минут без касаний (0 — никогда, пусто = 2)",
      "Dim the screen after N minutes without touch (0 = never, empty = 2)"},
     {"dimbri", "Яркость притушенного экрана 1–255 (пусто = 20)", "Dimmed screen brightness 1–255 (empty = 20)"},
+    {"co2warn", "Тревога CO₂ выше, ppm (пусто = 1200)", "CO₂ alert above, ppm (empty = 1200)"},
+    {"pmwarn", "Тревога PM2.5 выше, мкг/м³ (пусто = 35)", "PM2.5 alert above, µg/m³ (empty = 35)"},
+    {"radmin", "Порог радиации не ниже, мкР/ч (пусто = 30)", "Radiation threshold at least, µR/h (empty = 30)"},
+    {"away", "Нет дома: 1 — тревоги срочно и со снимком камеры", "Away: 1 = alerts urgent and with a camera photo"},
+    {"ota", "Адрес прошивки для обновления (пусто — релизы GitHub)", "Firmware address for updates (empty = GitHub releases)"},
     {"mic", "Микрофон без тумблера: 0 — выключен, пусто — разрешён", "Microphone without switch: 0 = off, empty = allowed"},
 };
 
@@ -522,7 +528,7 @@ static void handleWakeGet() {
     h += F("</button></form><form method='post' action='/wake?remove=1'><button type='submit'>");
     h += t("Удалить свою, вернуть «Hey Jarvis»", "Remove own, back to \"Hey Jarvis\"");
     h += "</button></form></div><p class='muted'>";
-    h += t("Как обучить своё слово (например «Аркадий») — docs/wake_word_training.md "
+    h += t("Сейчас слово — «Hey Jarvis». Как обучить своё — docs/wake_word_training.md "
            "в репозитории. Порог — настройка wakecut.",
            "How to train your own word — docs/wake_word_training.md in the repository. "
            "Threshold — the wakecut setting.");
@@ -603,8 +609,38 @@ static void handleUpdateGet() {
     h += F("<form method='post' action='/update' enctype='multipart/form-data'>"
            "<input type='file' name='firmware' accept='.bin'><button type='submit'>");
     h += t("Обновить", "Update");
-    h += F("</button></form></div></body></html>");
+    h += F("</button></form></div>");
+    // Вариант без файла: последний релиз с GitHub (services/ota_github).
+    h += t("<div class='card'><b>С GitHub</b><br>Установлена: ", "<div class='card'><b>From GitHub</b><br>Installed: ");
+    h += esc(AEGIS_VERSION);
+    const state::Snapshot s = state::get();
+    if (s.otaStatus[0]) {
+        h += F("<br>");
+        h += esc(s.otaStatus);
+    }
+    h += F("<form method='post' action='/update-gh'><button name='do' value='check'>");
+    h += t("Проверить", "Check");
+    h += F("</button>");
+    if (ota_github::updateAvailable()) {
+        h += F(" <button name='do' value='install'>");
+        h += t("Установить", "Install");
+        h += F("</button>");
+    }
+    h += F("</form>");
+    h += t("Итог появится через несколько секунд — обнови страницу.", "The result appears in a few seconds — reload the page.");
+    h += F("</div></body></html>");
     s_server.send(200, "text/html; charset=utf-8", h);
+}
+
+static void handleUpdateGh() {
+    if (!authorizedPost()) return;
+    if (s_server.arg("do") == "install") {
+        ota_github::install();
+    } else {
+        ota_github::check();
+    }
+    s_server.sendHeader("Location", "/update");
+    s_server.send(303);
 }
 
 static void handleUpdateUpload() {
@@ -830,6 +866,7 @@ static void taskBody(void*) {
     s_server.on("/history.csv", HTTP_GET, handleHistoryCsv);
     s_server.on("/days.csv", HTTP_GET, handleDaysCsv);
     s_server.on("/update", HTTP_GET, handleUpdateGet);
+    s_server.on("/update-gh", HTTP_POST, handleUpdateGh);
     s_server.on("/update", HTTP_POST, handleUpdatePost, handleUpdateUpload);
     s_server.on("/wake", HTTP_POST, handleWakePost, handleWakeUpload);
     s_server.onNotFound(handleNotFound);

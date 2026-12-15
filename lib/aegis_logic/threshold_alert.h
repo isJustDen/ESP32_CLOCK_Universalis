@@ -42,6 +42,13 @@ public:
 
     bool active() const { return active_; }
 
+    // Сменить пороги на ходу (настройки co2warn, pmwarn). Идущая тревога
+    // не сбрасывается: отбой придёт по новому порогу off.
+    void setThresholds(float on, float off) {
+        on_ = on;
+        off_ = off;
+    }
+
 private:
     float on_;
     float off_;

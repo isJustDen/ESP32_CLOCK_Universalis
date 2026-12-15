@@ -58,6 +58,11 @@ static const Field FIELDS[] = {
     {"mic", &Config::mic, false},
     {"dim", &Config::dim, false},
     {"dimbri", &Config::dimBri, false},
+    {"co2warn", &Config::co2Warn, false},
+    {"pmwarn", &Config::pmWarn, false},
+    {"radmin", &Config::radMin, false},
+    {"away", &Config::away, false},
+    {"ota", &Config::otaUrl, false},
 };
 
 static Config s_config;

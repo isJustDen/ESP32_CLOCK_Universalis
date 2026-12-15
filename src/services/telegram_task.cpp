@@ -19,6 +19,7 @@
 #include "services/audio.h"
 #include "services/camera.h"
 #include "services/net_task.h"
+#include "services/ota_github.h"
 #include "services/reminders.h"
 #include "services/report.h"
 #include "alarm_clock.h"
@@ -50,6 +51,9 @@ static bool alarm_clock_valid(const settings::Config& cfg) {
 // Тихие часы (настройка quiet, «23-8») глушат несрочное каждую ночь.
 // Радиация, питание, сбой приходят всегда.
 static uint32_t s_muteUntil = 0;  // Unix-время, 0 — не заглушено
+static volatile bool s_photoWanted = false;  // режим «нет дома»: снимок к тревоге
+
+void requestPhoto() { s_photoWanted = true; }
 
 static void saveMute() {
     Preferences p;
@@ -67,8 +71,10 @@ static void loadMute() {
     }
 }
 
-// true — несрочное сейчас не слать.
+// true — несрочное сейчас не слать. «Нет дома» — шлём всё: хозяину важно
+// знать о любой тревоге, а ночью он не спит рядом с часами.
 static bool quietNow(const settings::Config& cfg) {
+    if (cfg.away == "1") return false;
     const time_t now = time(nullptr);
     if (now < MIN_VALID_TIME) return false;
     if (s_muteUntil != 0 && static_cast<uint32_t>(now) < s_muteUntil) return true;
@@ -341,6 +347,36 @@ static void handleCommand(const String& token, int64_t chatId, const char* text)
         report::radiation(s, reply, sizeof(reply));
     } else if (strcmp(cmd, "weather") == 0) {
         report::weather(s, reply, sizeof(reply));
+    } else if (strcmp(cmd, "fwupdate") == 0) {
+        // /fwupdate — проверить релиз на GitHub, /fwupdate install — установить.
+        if (strcmp(argOf(text), "install") == 0) {
+            if (!ota_github::updateAvailable()) {
+                snprintf(reply, sizeof(reply), "%s", t("Сначала /fwupdate — проверить, есть ли новая версия",
+                                                       "First /fwupdate to check for a new version"));
+            } else if (ota_github::install()) {
+                snprintf(reply, sizeof(reply), "%s", t("Скачиваю и устанавливаю, около минуты. Сообщу перед перезагрузкой",
+                                                       "Downloading and installing, about a minute. I'll report before restarting"));
+            } else {
+                snprintf(reply, sizeof(reply), "%s", t("Уже идёт обновление или нет Wi-Fi", "Update already running or no Wi-Fi"));
+            }
+        } else {
+            snprintf(reply, sizeof(reply), t("Версия %s. %s", "Version %s. %s"), AEGIS_VERSION,
+                     ota_github::check(true) ? t("Проверяю GitHub, ответ придёт следом", "Checking GitHub, the answer follows")
+                                             : t("Проверка уже идёт", "A check is already running"));
+        }
+    } else if (strcmp(cmd, "away") == 0) {
+        // /away on — «нет дома», /away off — дома, /away — что сейчас.
+        const char* a = argOf(text);
+        if (strcmp(a, "on") == 0 || strcmp(a, "off") == 0) {
+            settings::set("away", strcmp(a, "on") == 0 ? "1" : "");
+        }
+        snprintf(reply, sizeof(reply), "%s",
+                 settings::get().away == "1"
+                     ? t("🚪 Режим «нет дома»: все тревоги сразу, со снимком (если камера разрешена), "
+                         "и сообщу, если CO₂ вырастет — значит, кто-то пришёл. Выключить: /away off",
+                         "🚪 Away mode: all alerts at once, with a photo (if the camera is allowed), and "
+                         "I'll tell you if CO₂ rises — someone came in. Turn off: /away off")
+                     : t("🏠 Режим «дома». Включить «нет дома»: /away on", "🏠 Home mode. Turn on away: /away on"));
     } else if (strcmp(cmd, "stats") == 0) {
         // /stats — за сутки, /stats 168 — за неделю (часы, 1..168).
         int hours = atoi(argOf(text));
@@ -415,6 +451,8 @@ static void handleCommand(const String& token, int64_t chatId, const char* text)
                  "/alarm — radio alarm: /alarm 7:00, /alarm off, /alarm stop\n"
                  "/remind — reminder: /remind 18:30 oven, /remind 30m tea\n"
                  "/stats — min / avg / max for a day, /stats 168 — for a week\n"
+                 "/fwupdate — check for new firmware, /fwupdate install — install it\n"
+                 "/away on|off — away mode: all alerts, photo, \"someone came in\"\n"
                  "/mute — do not disturb: /mute 8h, /mute off\n"
                  "/calibrate — CO₂ calibration in fresh air\n"
                  "/lang — language: /lang ru, /lang en\n"
@@ -433,6 +471,8 @@ static void handleCommand(const String& token, int64_t chatId, const char* text)
                  "/alarm — будильник с радио: /alarm 7:00, /alarm off, /alarm stop\n"
                  "/remind — напоминание: /remind 18:30 духовка, /remind 30m чай\n"
                  "/stats — мин / сред / макс за сутки, /stats 168 — за неделю\n"
+                 "/fwupdate — проверить новую прошивку, /fwupdate install — установить\n"
+                 "/away on|off — «нет дома»: все тревоги, снимок, «кто-то пришёл»\n"
                  "/mute — не беспокоить: /mute 8h, /mute off\n"
                  "/calibrate — калибровка CO₂ на свежем воздухе\n"
                  "/lang — язык: /lang ru, /lang en\n"
@@ -543,6 +583,12 @@ static void taskBody(void*) {
                     break;
                 }
                 hasPending = false;
+            }
+            // Снимок к тревоге «нет дома» — после текста, чтобы было понятно, о чём он.
+            if (s_photoWanted && !hasPending) {
+                s_photoWanted = false;
+                const char* err = sendPhoto(cfg.tgToken, chat);
+                if (*err != '\0') Serial.printf("Telegram: снимок к тревоге не ушёл: %s\n", err);
             }
             maybeDailyReport(cfg, chat);
         }

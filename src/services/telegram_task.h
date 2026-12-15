@@ -42,4 +42,8 @@ namespace telegram_task {
 // Запустить задачу. Вызвать после settings::begin(), state::begin(), alerts::begin().
 void start();
 
+// Прислать снимок с камеры вместе с ближайшими тревогами (режим «нет дома»).
+// Можно звать из любой задачи; если камера выключена — снимка не будет.
+void requestPhoto();
+
 }  // namespace telegram_task

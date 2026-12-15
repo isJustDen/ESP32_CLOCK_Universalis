@@ -644,7 +644,19 @@ static void taskBody(void*) {
                 loadStations(fresh);
                 const int idx = findStationByUrl(url);
                 s_station = idx >= 0 ? idx : 0;
-                if (s_playNewest) {
+                if (idx < 0 && !s_playNewest) {
+                    // Играющую станцию удалили. Номер 0 — уже другая станция,
+                    // а в динамике всё ещё старый поток: выключаем, чтобы
+                    // экран не показывал одно, а играло другое. И после
+                    // голосового ответа радио само не включается (было бы
+                    // «не та» станция).
+                    s_resumeRadio = false;
+                    if (s_mode == SoundMode::Radio) {
+                        s_audio->stopSong();
+                        setMode(SoundMode::Idle);
+                        Serial.println("Радио: играющую станцию удалили из списка — выключено");
+                    }
+                } else if (s_playNewest) {
                     // Только что добавили станцию с экрана: сразу включить —
                     // так видно, отвечает ли адрес (playStation пишет в лог).
                     s_playNewest = false;

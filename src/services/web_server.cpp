@@ -886,8 +886,22 @@ static void handleHistoryApi() {
     history_log::sendJson(s_server, hours);
 }
 
-// JSON без секретов: показания и состояние.
+// Ключ сервера голоса (заголовок X-Key = настройка vkey): серверу нужны
+// показания для ответов, а пароль веба ему знать незачем. Сравнение без
+// раннего выхода: время ответа не подсказывает, сколько символов совпало.
+static bool voiceKeyOk() {
+    const String want = settings::get().voiceKey;
+    const String got = s_server.header("X-Key");
+    if (want.length() < 8 || got.length() != want.length()) return false;
+    uint8_t diff = 0;
+    for (size_t i = 0; i < want.length(); ++i) diff |= static_cast<uint8_t>(want[i] ^ got[i]);
+    return diff == 0;
+}
+
+// JSON без секретов: показания и состояние. Только с паролем веба или ключом
+// сервера голоса: показания (CO₂ по часам) выдают, есть ли кто дома (ревью PR 2).
 static void handleApiState() {
+    if (!voiceKeyOk() && !authorized()) return;
     const state::Snapshot s = state::get();
     JsonDocument doc;
     auto put = [](JsonObject o, const char* k, float v) {
@@ -923,7 +937,7 @@ static void handleApiState() {
     snd["volume"] = s.volume;
     snd["station"] = s.radioIndex >= 0 ? s.radioName : "";
     snd["title"] = s.streamTitle;
-    // Фразы голосового вопроса не отдаём: /api/state открыт без пароля.
+    // Фразы голосового вопроса не отдаём: их не должен видеть сервер голоса другого прибора.
 
     String out;
     serializeJson(doc, out);
@@ -990,9 +1004,10 @@ static void taskBody(void*) {
     s_server.on("/update", HTTP_POST, handleUpdatePost, handleUpdateUpload);
     s_server.on("/wake", HTTP_POST, handleWakePost, handleWakeUpload);
     s_server.onNotFound(handleNotFound);
-    // Заголовки для проверки «запрос со своей страницы» (sameOrigin).
-    static const char* headerKeys[] = {"Origin", "Referer"};
-    s_server.collectHeaders(headerKeys, 2);
+    // Заголовки для проверки «запрос со своей страницы» (sameOrigin)
+    // и ключ сервера голоса для /api/state.
+    static const char* headerKeys[] = {"Origin", "Referer", "X-Key"};
+    s_server.collectHeaders(headerKeys, 3);
 
     bool started = false;
     bool mdnsStarted = false;

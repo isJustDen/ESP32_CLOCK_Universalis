@@ -233,7 +233,9 @@ def ask_llm(question: str, state: dict | None, lang: str = "ru") -> str:
 def fetch_state(device_ip: str) -> dict | None:
     """Забрать /api/state с часов, которые прислали вопрос."""
     try:
-        with urllib.request.urlopen(f"http://{device_ip}/api/state", timeout=2) as r:
+        # /api/state закрыт паролем; сервер голоса входит своим ключом (тот же vkey).
+        req = urllib.request.Request(f"http://{device_ip}/api/state", headers={"X-Key": AEGIS_KEY})
+        with urllib.request.urlopen(req, timeout=2) as r:
             return json.loads(r.read().decode("utf-8"))
     except Exception as e:  # часы могли не ответить — отвечаем без показаний
         log.warning("Не удалось получить показания с %s: %s", device_ip, e)

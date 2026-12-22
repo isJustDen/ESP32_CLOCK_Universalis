@@ -66,7 +66,10 @@ int parseUpdates(const char* json, size_t len, Message* out, int64_t& lastUpdate
 size_t buildSendMessage(int64_t chatId, const char* text, char* out, size_t outSize) {
     JsonDocument doc;
     doc["chat_id"] = chatId;
-    doc["text"] = text;
+    // Текст собирают через snprintf: при обрезке последняя русская буква или
+    // смайлик могли остаться половиной, а на неправильный UTF-8 Telegram
+    // отвечает 400. Поэтому неполный хвост отбрасываем.
+    doc["text"] = JsonString(text, utf8SafeLength(text));
     // Без предпросмотра ссылок: сообщения короткие, превью только мешает.
     doc["link_preview_options"]["is_disabled"] = true;
     const size_t need = measureJson(doc);
@@ -113,6 +116,35 @@ size_t buildPhotoHead(int64_t chatId, const char* caption, char* out, size_t out
 }
 
 const char* photoTail() { return "\r\n--" TELEGRAM_PHOTO_BOUNDARY "--\r\n"; }
+
+size_t utf8SafeLength(const char* text) {
+    const size_t len = strlen(text);
+    // Назад до начала последней буквы: продолжения выглядят как 10xxxxxx.
+    size_t start = len;
+    while (start > 0 && len - start < 4) {
+        --start;
+        const uint8_t c = static_cast<uint8_t>(text[start]);
+        if ((c & 0xC0) == 0x80) continue;
+        const size_t need = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : 4;
+        return len - start < need ? start : len;
+    }
+    return len;
+}
+
+void trimUtf8(char* text) { text[utf8SafeLength(text)] = '\0'; }
+
+SendVerdict sendVerdict(int httpCode) {
+    if (httpCode == 200) return SendVerdict::Ok;
+    if (httpCode == 401 || httpCode == 404) return SendVerdict::BadToken;
+    if (httpCode <= 0 || httpCode == 429 || httpCode >= 500) return SendVerdict::Retry;
+    return SendVerdict::Drop;
+}
+
+uint32_t parseRetryAfter(const char* json, size_t len) {
+    JsonDocument doc;
+    if (deserializeJson(doc, json, len)) return 0;
+    return doc["parameters"]["retry_after"] | 0u;
+}
 
 bool isLocalIPv4(uint8_t a, uint8_t b) {
     return a == 10 ||                          // 10.0.0.0/8

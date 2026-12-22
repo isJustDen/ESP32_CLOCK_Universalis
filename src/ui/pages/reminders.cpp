@@ -26,8 +26,8 @@ static constexpr time_t MIN_VALID_TIME = 1735689600;
 
 static struct {
     lv_obj_t* list;
-    int shownCount;
-    uint32_t shownFirst;
+    uint32_t shownVersion;                 // какой список на экране
+    reminders::Item shown[reminders::MAX]; // он сам: крестик удаляет то, что видно
     lv_obj_t* hour;
     lv_obj_t* minute;
     lv_obj_t* text;
@@ -36,16 +36,16 @@ static struct {
 static void fillList();
 
 static void deleteCb(lv_event_t* e) {
-    reminders::remove(static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e))));
-    RM.shownCount = -1;  // перерисовать в refresh (не внутри события удаляемой кнопки)
+    const int i = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
+    // Список перерисует refreshReminders (не внутри события удаляемой кнопки).
+    reminders::remove(RM.shown[i]);
 }
 
 static void fillList() {
     lv_obj_clean(RM.list);
-    reminders::Item items[reminders::MAX];
+    RM.shownVersion = reminders::version();  // до list(): изменится между ними — перерисуем ещё раз
+    reminders::Item* items = RM.shown;
     const int n = reminders::list(items, reminders::MAX);
-    RM.shownCount = n;
-    RM.shownFirst = n > 0 ? items[0].when : 0;
     if (n == 0) {
         theme::label(RM.list, fonts::small(), theme::muted(),
                      t("Напоминаний нет. Из бота: /remind 18:30 текст", "No reminders. From the bot: /remind 18:30 text"));
@@ -73,10 +73,7 @@ static void fillList() {
 
 // Список меняется и без экрана (бот, сработка) — сверяем раз в 0,5 с.
 static void refreshReminders() {
-    reminders::Item items[reminders::MAX];
-    const int count = reminders::list(items, reminders::MAX);
-    const uint32_t firstWhen = count > 0 ? items[0].when : 0;
-    if (count != RM.shownCount || firstWhen != RM.shownFirst) fillList();
+    if (reminders::version() != RM.shownVersion) fillList();
 }
 
 // --- Добавить -----------------------------------------------------------------------
@@ -159,7 +156,7 @@ void openReminders() {
     RM.list = theme::box(c, 456, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(RM.list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(RM.list, 6, 0);
-    RM.shownCount = -1;
+    fillList();
     app::onRefresh(c, refreshReminders);
 }
 

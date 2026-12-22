@@ -63,6 +63,8 @@ void setVolume(int volume);
 void setVolumeTemporary(int volume);
 // Начать запись вопроса (как долгое нажатие энкодера).
 void listen();
+// Самый длинный адрес звука вместе с '\0'. Длиннее не влезет в очередь команд.
+constexpr size_t URL_SIZE = 200;
 // Сыграть звук по ссылке (ответ голосового сервера). После него радио
 // продолжит играть, если играло до вопроса.
 void playAnswer(const char* url);

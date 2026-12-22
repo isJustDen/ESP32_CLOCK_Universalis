@@ -38,6 +38,9 @@ namespace history_log {
 
 void start();
 
+// Сохранить накопленное во флеш сейчас (перед перезагрузкой). Из любой задачи.
+void flush();
+
 // Записать историю в ответ веб-сервера как JSON за последние hours часов:
 // {"t0":начало Unix,"step":300,"co2":[...],"pm25":[...],...}, null — нет данных/дыра.
 void sendJson(WebServer& server, uint32_t hours);

@@ -22,6 +22,8 @@ static constexpr time_t MIN_VALID_TIME = 1735689600;  // 2025 год: раньш
 static constexpr uint32_t SAMPLE_MS = 10000;
 static constexpr uint32_t SAVE_MS = 30UL * 60UL * 1000UL;
 static const char* FILE_NAME = "/history.bin";
+static const char* TMP_NAME = "/history.tmp";
+static const char* DAYS_TMP = "/days.tmp";
 static const char* DAYS_FILE = "/days.bin";       // архив по дням: записи DayRecord подряд
 static uint32_t s_lastDay = 0;                    // последняя записанная дата ГГГГММДД
 
@@ -29,17 +31,35 @@ static history::Ring* s_ring = nullptr;
 static SemaphoreHandle_t s_mutex = nullptr;
 static bool s_fsOk = false;
 
+static SemaphoreHandle_t s_saveMutex = nullptr;  // сохраняет один: задача истории или flush()
+
+static File openChecked(const char* name, history::FileHeader& h, size_t& n) {
+    File f = LittleFS.open(name, "r");
+    n = 0;
+    if (!f) return f;
+    const size_t fileSize = f.size();
+    if (f.read(reinterpret_cast<uint8_t*>(&h), sizeof(h)) == sizeof(h)) {
+        n = history::pointsInFile(h, fileSize, history::CAPACITY);
+    }
+    return f;
+}
+
 static void load() {
-    File f = LittleFS.open(FILE_NAME, "r");
-    if (!f) {
+    history::FileHeader h = {};
+    size_t n = 0;
+    File f = openChecked(FILE_NAME, h, n);
+    if (n == 0) {
+        // Старые прошивки сначала удаляли файл, потом переименовывали новый:
+        // питание пропало между ними — вся неделя осталась во временном файле.
+        if (f) f.close();
+        f = openChecked(TMP_NAME, h, n);
+        if (n > 0) Serial.println("История: беру из временного файла");
+    }
+    if (n == 0) {
+        if (f) f.close();
         Serial.println("История: файла нет, начинаю заново");
         return;
     }
-    history::FileHeader h = {};
-    const size_t fileSize = f.size();
-    const size_t n = f.read(reinterpret_cast<uint8_t*>(&h), sizeof(h)) == sizeof(h)
-                         ? history::pointsInFile(h, fileSize, history::CAPACITY)
-                         : 0;
     for (size_t i = 0; i < n; ++i) {
         history::Point p;
         if (f.read(reinterpret_cast<uint8_t*>(&p), sizeof(p)) != sizeof(p)) break;
@@ -49,27 +69,48 @@ static void load() {
     Serial.printf("История: загружено %u точек\n", (unsigned)s_ring->size());
 }
 
-// Пишем во временный файл и переименовываем: если питание пропадёт
-// посреди записи, старый файл останется целым.
+// Копия всего кольца в PSRAM (освободить heap_caps_free), nullptr — нет памяти
+// или точек. Запись во флеш идёт десятые доли секунды: если держать мьютекс всё это
+// время, графики на экране и в браузере ждали бы.
+static history::Point* copyAll(size_t& n) {
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    n = s_ring->size();
+    history::Point* pts =
+        n > 0 ? static_cast<history::Point*>(heap_caps_malloc(n * sizeof(history::Point), MALLOC_CAP_SPIRAM)) : nullptr;
+    for (size_t i = 0; pts != nullptr && i < n; ++i) pts[i] = s_ring->at(i);
+    xSemaphoreGive(s_mutex);
+    return pts;
+}
+
+// Пишем во временный файл и переименовываем поверх старого. В LittleFS это
+// одно неделимое действие: питание пропадёт в любой момент — останется либо
+// старый файл, либо новый целиком. Удалять старый заранее нельзя.
 static void save() {
     if (!s_fsOk) return;
-    File f = LittleFS.open("/history.tmp", "w");
-    if (!f) return;
-    xSemaphoreTake(s_mutex, portMAX_DELAY);
-    const history::FileHeader h = {history::FILE_MAGIC, static_cast<uint32_t>(s_ring->size())};
-    bool ok = f.write(reinterpret_cast<const uint8_t*>(&h), sizeof(h)) == sizeof(h);
-    for (size_t i = 0; ok && i < s_ring->size(); ++i) {
-        ok = f.write(reinterpret_cast<const uint8_t*>(&s_ring->at(i)), sizeof(history::Point)) ==
-             sizeof(history::Point);
+    size_t n = 0;
+    history::Point* pts = copyAll(n);
+    if (pts == nullptr) {
+        if (n > 0) Serial.println("История: нет памяти для сохранения");
+        return;
     }
-    xSemaphoreGive(s_mutex);
-    f.close();
-    if (ok) {
-        LittleFS.remove(FILE_NAME);
-        LittleFS.rename("/history.tmp", FILE_NAME);
-    } else {
-        Serial.println("История: не удалось сохранить (место во флеш?)");
+    xSemaphoreTake(s_saveMutex, portMAX_DELAY);
+    bool ok = false;
+    File f = LittleFS.open(TMP_NAME, "w");
+    if (f) {
+        const history::FileHeader h = {history::FILE_MAGIC, static_cast<uint32_t>(n)};
+        const size_t bytes = n * sizeof(history::Point);
+        ok = f.write(reinterpret_cast<const uint8_t*>(&h), sizeof(h)) == sizeof(h) &&
+             f.write(reinterpret_cast<const uint8_t*>(pts), bytes) == bytes;
+        f.close();
     }
+    ok = ok && LittleFS.rename(TMP_NAME, FILE_NAME);
+    xSemaphoreGive(s_saveMutex);
+    heap_caps_free(pts);
+    if (!ok) Serial.println("История: не удалось сохранить (место во флеш?)");
+}
+
+void flush() {
+    if (s_ring != nullptr) save();
 }
 
 // --- Архив по дням ------------------------------------------------------------------------
@@ -100,17 +141,19 @@ static void appendDay(const history::DayRecord& rec) {
     f.close();
     if (n <= history::DAYS_CAPACITY) return;
     File in = LittleFS.open(DAYS_FILE, "r");
-    File out = LittleFS.open("/days.tmp", "w");
+    File out = LittleFS.open(DAYS_TMP, "w");
     if (!in || !out) return;
     in.seek((n - history::DAYS_CAPACITY) * sizeof(rec));
     history::DayRecord r;
+    bool ok = true;
     while (in.read(reinterpret_cast<uint8_t*>(&r), sizeof(r)) == sizeof(r)) {
-        out.write(reinterpret_cast<const uint8_t*>(&r), sizeof(r));
+        ok = ok && out.write(reinterpret_cast<const uint8_t*>(&r), sizeof(r)) == sizeof(r);
     }
     in.close();
     out.close();
-    LittleFS.remove(DAYS_FILE);
-    LittleFS.rename("/days.tmp", DAYS_FILE);
+    // Поверх старого, без удаления: см. save(). Не вышло — остаётся старый
+    // файл с одной лишней записью, это безвредно.
+    if (!ok || !LittleFS.rename(DAYS_TMP, DAYS_FILE)) Serial.println("История: архив по дням не сократить");
 }
 
 // Наступили новые сутки (или часы включились после полуночи) — посчитать
@@ -201,13 +244,20 @@ void sendDaysCsv(WebServer& server, bool russian) {
 static void taskBody(void*) {
     history::Averager avg;
     uint32_t lastSaveMs = millis();
+    bool wasUsb = true;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(SAMPLE_MS));
         const time_t now = time(nullptr);
+        const state::Snapshot s = state::get();
+        // Перешли на аккумулятор: он может сесть раньше следующей записи.
+        if (wasUsb && !s.usbPower) {
+            lastSaveMs = millis();
+            save();
+        }
+        wasUsb = s.usbPower;
         if (now < MIN_VALID_TIME) {
             continue;  // время ещё не известно
         }
-        const state::Snapshot s = state::get();
         float v[history::METRIC_COUNT];
         v[history::Co2] = s.air.co2Ppm;
         v[history::Pm25] = s.air.pm25;
@@ -234,7 +284,8 @@ static void taskBody(void*) {
 void start() {
     void* mem = heap_caps_malloc(history::CAPACITY * sizeof(history::Point), MALLOC_CAP_SPIRAM);
     s_mutex = xSemaphoreCreateMutex();
-    if (mem == nullptr || s_mutex == nullptr) {
+    s_saveMutex = xSemaphoreCreateMutex();
+    if (mem == nullptr || s_mutex == nullptr || s_saveMutex == nullptr) {
         Serial.println("История: нет памяти");
         return;
     }
@@ -243,6 +294,8 @@ void start() {
     s_fsOk = LittleFS.begin(true);
     if (s_fsOk) {
         load();
+        // Архив остался только во временном файле (та же история, что с неделей).
+        if (!LittleFS.exists(DAYS_FILE) && LittleFS.exists(DAYS_TMP)) LittleFS.rename(DAYS_TMP, DAYS_FILE);
         s_lastDay = lastDayInFile();
     } else {
         Serial.println("История: LittleFS не запустилась, храню только до перезагрузки");

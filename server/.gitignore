@@ -5,3 +5,4 @@ voices/
 tts/
 __pycache__/
 .pytest_cache/
+*.pem

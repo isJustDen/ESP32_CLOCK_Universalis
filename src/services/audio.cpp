@@ -33,14 +33,15 @@ enum class CmdType : uint8_t { Play, Stop, Next, Volume, VolumeTemp, Listen, Ans
 struct Cmd {
     CmdType type;
     int value;
-    char url[200];
+    char url[URL_SIZE];
 };
 
 static QueueHandle_t s_queue = nullptr;
 
-static void send(CmdType type, int value = 0, const char* url = nullptr) {
+// waitMs — сколько ждать места в очереди. false — команда не попала в очередь.
+static bool send(CmdType type, int value = 0, const char* url = nullptr, uint32_t waitMs = 0) {
     if (s_queue == nullptr) {
-        return;
+        return false;
     }
     Cmd c{};
     c.type = type;
@@ -48,7 +49,18 @@ static void send(CmdType type, int value = 0, const char* url = nullptr) {
     if (url != nullptr) {
         snprintf(c.url, sizeof(c.url), "%s", url);
     }
-    xQueueSend(s_queue, &c, 0);  // очередь полна — команда теряется, это не страшно
+    // Очередь полна — обычная команда теряется, это не страшно.
+    return xQueueSend(s_queue, &c, pdMS_TO_TICKS(waitMs)) == pdTRUE;
+}
+
+// Ответ голоса терять нельзя: без него звук остался бы в режиме «Думаю...»
+// (пачка 22.12, A4). Ждём место в очереди и повторяем. Вызывать только из
+// чужих задач: сама задача звука ждала бы саму себя.
+static void sendAnswer(CmdType type, const char* url = nullptr) {
+    for (int i = 0; i < 6; ++i) {
+        if (send(type, 0, url, 500)) return;
+    }
+    Serial.println("Звук: очередь занята 3 с, ответ голоса потерян");
 }
 
 void radioPlay(int index) { send(CmdType::Play, index); }
@@ -57,8 +69,8 @@ void radioNext(int dir) { send(CmdType::Next, dir); }
 void setVolume(int volume) { send(CmdType::Volume, volume); }
 void setVolumeTemporary(int volume) { send(CmdType::VolumeTemp, volume); }
 void listen() { send(CmdType::Listen); }
-void playAnswer(const char* url) { send(CmdType::Answer, 0, url); }
-void answerDone() { send(CmdType::AnswerDone); }
+void playAnswer(const char* url) { sendAnswer(CmdType::Answer, url); }
+void answerDone() { sendAnswer(CmdType::AnswerDone); }
 void beep() { send(CmdType::Beep); }
 
 // --- Станции ------------------------------------------------------------------------------
@@ -132,6 +144,8 @@ static int s_station = 0;          // последняя выбранная ст
 static bool s_resumeRadio = false; // после ответа вернуть радио
 static volatile bool s_eof = false;
 static uint32_t s_modeSinceMs = 0;
+// Подключение 3 с + отправка записи + ожидание ответа 30 с (services/voice) и запас.
+static constexpr uint32_t THINKING_MAX_MS = 45000;
 static uint32_t s_volumeDirtyMs = 0;  // когда громкость меняли энкодером (сохраним позже)
 
 static void setMode(SoundMode m) {
@@ -330,6 +344,8 @@ static uint8_t* recordPhrase(size_t& wavSize) {
     return wav;
 }
 
+static void finishAnswer();  // ниже: вернуть радио или тишину
+
 static void startListening() {
     const state::Snapshot s = state::get();
     if (!s.micSwitchOn) {
@@ -367,7 +383,7 @@ static void startListening() {
         state::modify([](state::Snapshot& st) {
             snprintf(st.voiceReply, sizeof(st.voiceReply), "Ничего не услышал");
         });
-        send(CmdType::AnswerDone);
+        finishAnswer();
         wake_word::rearm();
         return;
     }
@@ -377,7 +393,7 @@ static void startListening() {
     });
     if (!voice::submit(wav, size)) {
         heap_caps_free(wav);
-        send(CmdType::AnswerDone);
+        finishAnswer();
     }
     wake_word::rearm();  // забыть хвост слова, чтобы оно не сработало второй раз
 }
@@ -527,6 +543,12 @@ static void handle(const Cmd& c) {
             startListening();
             break;
         case CmdType::Answer:
+            // Опоздавший ответ (сторож уже вышел из «Думаю...»): играть его
+            // поверх радио поздно.
+            if (s_mode != SoundMode::Thinking) {
+                Serial.println("Голос: ответ пришёл слишком поздно, пропускаю");
+                break;
+            }
             if (c.url[0] != '\0' && s_audio->connecttohost(c.url)) {
                 s_eof = false;
                 setMode(SoundMode::Speaking);
@@ -535,7 +557,7 @@ static void handle(const Cmd& c) {
             }
             break;
         case CmdType::AnswerDone:
-            if (s_mode != SoundMode::Speaking) {
+            if (s_mode == SoundMode::Thinking) {
                 finishAnswer();
             }
             break;
@@ -698,6 +720,16 @@ static void taskBody(void*) {
         // Ответ сервера доиграл.
         if (s_mode == SoundMode::Speaking && (s_eof || (!running && now - s_modeSinceMs > 2000))) {
             s_eof = false;
+            finishAnswer();
+        }
+
+        // Сторож: «Думаю...» дольше, чем сервер вообще может отвечать, — ответ
+        // потерялся. Без сторожа голос и радио молчали бы до перезагрузки.
+        if (s_mode == SoundMode::Thinking && millis() - s_modeSinceMs > THINKING_MAX_MS) {
+            Serial.println("Голос: ответа нет слишком долго, выхожу из «Думаю...»");
+            state::modify([](state::Snapshot& st) {
+                snprintf(st.voiceReply, sizeof(st.voiceReply), "Сервер голоса не ответил");
+            });
             finishAnswer();
         }
 

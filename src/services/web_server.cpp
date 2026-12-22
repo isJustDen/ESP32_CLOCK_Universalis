@@ -15,10 +15,13 @@
 #include "core/i18n.h"
 #include "core/settings.h"
 #include "core/state.h"
+#include "login_guard.h"
 #include "net_data.h"
 #include "services/audio.h"
 #include "services/cam_stream.h"
 #include "services/history_log.h"
+#include "services/restart.h"
+#include "services/rollback.h"
 #include "services/web_auth.h"
 #include "services/wake_word.h"
 
@@ -134,6 +137,8 @@ static void row(String& h, const char* name, const String& value) {
 
 // --- Доступ к настройкам ------------------------------------------------------------
 
+static uint32_t clientIp() { return static_cast<uint32_t>(s_server.client().remoteIP()); }
+
 // true — можно показывать и менять настройки. Иначе ответ уже отправлен.
 static bool authorized() {
     const state::Snapshot s = state::get();
@@ -153,7 +158,7 @@ static bool authorized() {
         return false;
     }
     // Защита от перебора: после 5 неверных паролей подряд — минута ожидания.
-    const uint32_t wait = web_auth::lockedSeconds();
+    const uint32_t wait = web_auth::lockedSeconds(clientIp());
     if (wait > 0) {
         s_server.sendHeader("Retry-After", String(wait));
         s_server.send(429, "text/plain; charset=utf-8",
@@ -163,11 +168,11 @@ static bool authorized() {
     }
     if (!s_server.authenticate("admin", pass.c_str())) {
         // Первый заход браузера идёт без пароля — это не ошибка, не считаем.
-        if (s_server.hasHeader("Authorization")) web_auth::report(false);
+        if (s_server.hasHeader("Authorization")) web_auth::report(clientIp(), false);
         s_server.requestAuthentication(BASIC_AUTH, "AegisDesk");
         return false;
     }
-    web_auth::report(true);
+    web_auth::report(clientIp(), true);
     return true;
 }
 
@@ -206,6 +211,10 @@ static bool sameNetwork() {
     }
     if (WiFi.status() != WL_CONNECTED) return false;
     const uint32_t mask = static_cast<uint32_t>(WiFi.subnetMask());
+    // Роутер при пробросе порта может подставлять свой адрес вместо адреса
+    // клиента (NAT loopback): тогда весь интернет выглядит как «шлюз из своей
+    // сети». Поэтому адрес шлюза считаем чужим — с него нужен пароль.
+    if (static_cast<uint32_t>(client) == static_cast<uint32_t>(WiFi.gatewayIP())) return false;
     if (mask == 0) return false;  // маска 0.0.0.0 — «весь интернет», так не считаем
     return (static_cast<uint32_t>(client) & mask) == (static_cast<uint32_t>(WiFi.localIP()) & mask);
 }
@@ -253,8 +262,9 @@ static void handleRoot() {
     row(h, t("Свой фон / порог", "Background / threshold"),
         num(s.radBaseline, 1) + " / " + num(s.radThreshold, 1));
     if (!s.radTubeOk) {
-        row(h, t("Трубка", "Tube"),
-            String("<b class='bad'>") + t("нет импульсов 15 мин", "no pulses for 15 min") + "</b>");
+        row(h, t("Счётчик", "Counter"),
+            String("<b class='bad'>") + (s.hasRadsens ? t("нет импульсов 15 мин", "no pulses for 15 min")
+                                                      : t("RadSens не отвечает", "RadSens does not answer")) + "</b>");
     }
     h += F("</table>");
     cardEnd(h);
@@ -384,6 +394,8 @@ static const FieldLabel FIELD_LABELS[] = {
     {"webpass", "Пароль этой страницы (логин admin)", "This page's password (login admin)"},
     {"voice", "Сервер голоса (http://192.168.1.10:8765)", "Voice server (http://192.168.1.10:8765)"},
     {"vkey", "Ключ сервера голоса (как AEGIS_KEY на сервере)", "Voice server key (same as AEGIS_KEY)"},
+    {"vca", "Сертификат сервера голоса для https:// — вставь файл .pem целиком (пусто — обычные сертификаты)",
+     "Voice server certificate for https:// — paste the whole .pem file (empty = public certificates)"},
     {"vol", "Громкость 0–21", "Volume 0–21"},
     {"radio", "Свои станции: Имя|адрес;Имя|адрес (пусто — встроенные)",
      "Own stations: Name|url;Name|url (empty = built-in)"},
@@ -562,9 +574,9 @@ static bool credentialsOk() {
     const state::Snapshot s = state::get();
     if (s.apActive && s_server.client().localIP() == WiFi.softAPIP()) return true;
     const String pass = settings::get().webPass;
-    if (pass.length() == 0 || web_auth::lockedSeconds() > 0) return false;
+    if (pass.length() == 0 || web_auth::lockedSeconds(clientIp()) > 0) return false;
     const bool ok = s_server.authenticate("admin", pass.c_str());
-    if (ok || s_server.hasHeader("Authorization")) web_auth::report(ok);
+    if (ok || s_server.hasHeader("Authorization")) web_auth::report(clientIp(), ok);
     return ok;
 }
 
@@ -731,7 +743,8 @@ static void handleUpdatePost() {
         s_server.send(200, "text/html; charset=utf-8", h);
         Serial.println("Обновление: успешно, перезагрузка");
         delay(1500);  // дать странице уйти в браузер
-        ESP.restart();
+        rollback::expectNewFirmware();
+        restart::now();
     }
     h += t("<h1>Не получилось</h1><p>Старая прошивка осталась. Причина: ",
            "<h1>Failed</h1><p>The old firmware stays. Reason: ");
@@ -748,7 +761,10 @@ static void handleUpdatePost() {
 // не выгружаются и не принимаются: копия безопасна в заметках и почте,
 // а чужая сеть без пароля не отключит часы от интернета.
 static bool backupField(int i) {
-    return !settings::fieldSecret(i) && strcmp(settings::fieldName(i), "ssid") != 0;
+    // ota — тоже нет: чужая «копия настроек» могла бы незаметно подменить адрес,
+    // откуда часы берут прошивку.
+    const char* name = settings::fieldName(i);
+    return !settings::fieldSecret(i) && strcmp(name, "ssid") != 0 && strcmp(name, "ota") != 0;
 }
 
 static String backupText() {
@@ -914,10 +930,7 @@ static void handleHistoryApi() {
 static bool voiceKeyOk() {
     const String want = settings::get().voiceKey;
     const String got = s_server.header("X-Key");
-    if (want.length() < 8 || got.length() != want.length()) return false;
-    uint8_t diff = 0;
-    for (size_t i = 0; i < want.length(); ++i) diff |= static_cast<uint8_t>(want[i] ^ got[i]);
-    return diff == 0;
+    return want.length() >= 8 && login_guard::sameSecret(want.c_str(), got.c_str());
 }
 
 // JSON без секретов: показания и состояние. Из другой сети — только с паролем
@@ -945,6 +958,7 @@ static void handleApiState() {
     put(rad, "threshold", s.radThreshold);
     rad["alarm"] = s.radAlarm;
     rad["tubeOk"] = s.radTubeOk;
+    rad["present"] = s.hasRadsens;
     if (s.weather.valid) {
         JsonObject w = doc["weather"].to<JsonObject>();
         w["city"] = s.weather.city;
@@ -956,6 +970,11 @@ static void handleApiState() {
     dev["wifi_rssi"] = s.wifiRssi;
     dev["usb_power"] = s.usbPower;
     dev["time_synced"] = s.timeSynced;
+    dev["telegram_token_bad"] = s.tgTokenBad;
+    dev["telegram_dropped"] = s.tgDropped;
+    JsonObject cmc = doc["coinmarketcap"].to<JsonObject>();
+    cmc["requests_day"] = s.cmcDay;
+    cmc["requests_month"] = s.cmcMonth;
     JsonObject snd = doc["sound"].to<JsonObject>();
     snd["volume"] = s.volume;
     snd["station"] = s.radioIndex >= 0 ? s.radioName : "";

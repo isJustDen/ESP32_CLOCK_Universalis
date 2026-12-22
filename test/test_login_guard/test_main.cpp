@@ -43,11 +43,42 @@ static void test_millis_wraparound() {
     TEST_ASSERT_FALSE(g.locked(t + Guard::LOCK_MS));
 }
 
+static void test_table_separates_addresses() {
+    login_guard::Table t;
+    for (int i = 0; i < Guard::LIMIT; ++i) t.fail(1, 1000);
+    TEST_ASSERT_EQUAL_UINT32(60, t.secondsLeft(1, 1000));
+    TEST_ASSERT_EQUAL_UINT32(0, t.secondsLeft(2, 1000));  // хозяин входит спокойно
+    t.success(1);
+    TEST_ASSERT_EQUAL_UINT32(0, t.secondsLeft(1, 1000));
+}
+
+static void test_table_overflow_keeps_locked() {
+    login_guard::Table t;
+    for (int i = 0; i < Guard::LIMIT; ++i) t.fail(1, 1000);
+    for (uint32_t ip = 100; ip < 200; ++ip) t.fail(ip, 2000 + ip);  // много адресов по одной ошибке
+    TEST_ASSERT_TRUE(t.secondsLeft(1, 3000) > 0);
+    // Последний адрес тоже помнится: ещё 4 ошибки — и он закрыт.
+    for (int i = 0; i < Guard::LIMIT - 1; ++i) t.fail(199, 3000);
+    TEST_ASSERT_TRUE(t.secondsLeft(199, 3000) > 0);
+}
+
+static void test_same_secret() {
+    TEST_ASSERT_TRUE(login_guard::sameSecret("пароль123", "пароль123"));
+    TEST_ASSERT_FALSE(login_guard::sameSecret("пароль123", "пароль124"));
+    TEST_ASSERT_FALSE(login_guard::sameSecret("abcabc", "abc"));
+    TEST_ASSERT_FALSE(login_guard::sameSecret("abc", "abcabc"));
+    TEST_ASSERT_FALSE(login_guard::sameSecret("abc", ""));
+    TEST_ASSERT_FALSE(login_guard::sameSecret("", "abc"));
+}
+
 static int runAll() {
     UNITY_BEGIN();
     RUN_TEST(test_locks_after_limit);
     RUN_TEST(test_success_resets);
     RUN_TEST(test_millis_wraparound);
+    RUN_TEST(test_table_separates_addresses);
+    RUN_TEST(test_table_overflow_keeps_locked);
+    RUN_TEST(test_same_secret);
     return UNITY_END();
 }
 

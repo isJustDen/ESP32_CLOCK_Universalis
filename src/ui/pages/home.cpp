@@ -90,8 +90,14 @@ static void refreshHome() {
     } else if (s.radAlarm) {
         lv_label_set_text_fmt(H.status, t(LV_SYMBOL_WARNING " РАДИАЦИЯ %.1f мкР/ч", LV_SYMBOL_WARNING " RADIATION %.1f µR/h"), s.radDynamic);
     } else if (!s.radTubeOk) {
-        lv_label_set_text(H.status, t(LV_SYMBOL_WARNING " Счётчик Гейгера молчит 15 мин: проверь RadSens",
-                                      LV_SYMBOL_WARNING " Geiger counter silent for 15 min: check the RadSens"));
+        lv_label_set_text(H.status, !s.hasRadsens
+                                        ? t(LV_SYMBOL_WARNING " RadSens пропал: радиация не контролируется",
+                                            LV_SYMBOL_WARNING " RadSens is gone: radiation is not monitored")
+                                        : t(LV_SYMBOL_WARNING " Счётчик Гейгера молчит 15 мин: проверь RadSens",
+                                            LV_SYMBOL_WARNING " Geiger counter silent for 15 min: check the RadSens"));
+    } else if (s.tgTokenBad) {
+        lv_label_set_text(H.status, t(LV_SYMBOL_WARNING " Telegram: неверный токен, тревоги не уходят",
+                                      LV_SYMBOL_WARNING " Telegram: wrong token, alerts are not sent"));
     } else if (s.closeWindowHint) {
         lv_label_set_text(H.status, t(LV_SYMBOL_OK "  Можно закрывать окно", LV_SYMBOL_OK "  You can close the window"));
     } else if (s.sound == state::SoundMode::Listening || s.sound == state::SoundMode::Thinking ||
@@ -103,7 +109,7 @@ static void refreshHome() {
     } else {
         lv_label_set_text(H.status, i18n::en() ? air_quality::adviceEn(s.airResult) : s.airResult.advice);
     }
-    lv_obj_set_style_text_color(H.status, s.radAlarm ? theme::bad() : !s.radTubeOk ? theme::warn() : theme::muted(), 0);
+    lv_obj_set_style_text_color(H.status, s.radAlarm ? theme::bad() : (!s.radTubeOk || s.tgTokenBad) ? theme::warn() : theme::muted(), 0);
     lv_label_set_text(lv_obj_get_child(H.radioBtn, 0),
                       s.radioIndex >= 0 ? LV_SYMBOL_STOP "  " LV_SYMBOL_AUDIO : LV_SYMBOL_PLAY "  " LV_SYMBOL_AUDIO);
 }

@@ -269,6 +269,8 @@ static void taskBody(void*) {
     radiation::Alarm alarm;
     radiation::Baseline baseline;
     radiation::TubeWatch tube;
+    radiation::ModuleWatch radModule;
+    bool radWasPresent = radSlot.present;
     airing::Watch airingWatch;
     uint32_t closeHintUntilMs = 0;  // 0 — подсказки на экране нет
     // Тревоги по воздуху: выше порога 5 минут подряд, отбой ниже второго порога.
@@ -296,6 +298,8 @@ static void taskBody(void*) {
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(PERIOD_MS));
         now = millis();
 
+        radiation::ModuleEvent radEvent = radiation::ModuleEvent::None;
+
         // Опрос целиком под замком шины: камера не начнёт запуск посреди него.
         {
         i2c_bus::Guard bus;
@@ -318,8 +322,10 @@ static void taskBody(void*) {
         if (stale(spsSlot, now)) sps = sps30::Data{};
 
         rad.pulses = 0;
-        if (radSlot.present && radsens::read(rad)) radSlot.lastDataMs = now;
+        const bool radData = radSlot.present && radsens::read(rad);
+        if (radData) radSlot.lastDataMs = now;
         if (stale(radSlot, now)) rad = radsens::Data{};
+        radEvent = radModule.update(now, radSlot.present, radData);
         if (scdSlot.present && !scdWasPresent) scdSinceMs = now;
         scdWasPresent = scdSlot.present;
         serviceCo2(scdSlot.present, now - scdSinceMs, ascApplied);
@@ -338,6 +344,29 @@ static void taskBody(void*) {
             if (nowAway && !away) presenceWatch.reset();
             away = nowAway;
             state::modify([&](state::Snapshot& s) { s.away = nowAway; });
+        }
+
+        // --- Радиация: сам модуль на связи? ---
+        // Без модуля тревога и сторож трубки молчат: решать не по чему.
+        // Об этом говорим срочным сообщением, а не только в лог (пачка 22.12, A1).
+        if (radSlot.present && !radWasPresent) {
+            // Пока модуля не было, время шло: отсчёты «15 минут без импульсов»
+            // и «3 минуты подряд» начинаем заново.
+            tube.reset(now);
+            alarm.dataGap();
+        }
+        radWasPresent = radSlot.present;
+        if (radEvent == radiation::ModuleEvent::Lost) {
+            alerts::post("%s%s", t("⚠️ Счётчик Гейгера не отвечает по I2C, радиация не контролируется. "
+                                   "Проверь провода RadSens.",
+                                   "⚠️ The Geiger counter does not answer on I2C, radiation is not monitored. "
+                                   "Check the RadSens wiring."),
+                         alarm.active() ? t(" Тревога не снята, датчик пропал.",
+                                            " The alarm is still on, the sensor is gone.")
+                                        : "");
+        } else if (radEvent == radiation::ModuleEvent::Returned) {
+            alerts::post("%s", t("✅ Счётчик Гейгера снова на связи, радиация контролируется",
+                                 "✅ The Geiger counter is back, radiation is monitored"));
         }
 
         // --- Радиация: тревога и собственный фон ---
@@ -447,7 +476,8 @@ static void taskBody(void*) {
             s.radBaseline = baseline.value();
             s.radThreshold = threshold;
             s.radAlarm = alarm.active();
-            s.radTubeOk = !radSlot.present || tube.ok();
+            // Модуль был и пропал — это тоже «не в порядке», а не «всё хорошо».
+            s.radTubeOk = !radModule.seen() || (radSlot.present && tube.ok());
             s.closeWindowHint = closeHintUntilMs != 0;
             s.hasScd40 = scdSlot.present;
             s.hasSgp41 = sgpSlot.present;

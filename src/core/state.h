@@ -57,8 +57,10 @@ struct Snapshot {
     float radThreshold = NAN;      // текущий порог тревоги
     bool radAlarm = false;
     bool closeWindowHint = false;  // «можно закрывать окно» (10 минут после подсказки)
-    bool radTubeOk = true;
-    float rtcDriftSPerDay = NAN;   // уход DS3231 за сутки, с (+ спешит), NAN — ещё не измерен         // трубка даёт импульсы (15 мин тишины = отказ)
+    bool radTubeOk = true;         // счётчик работает; false — трубка молчит 15 мин или
+                                   // (если hasRadsens = false) пропал сам модуль
+    float rtcDriftSPerDay = NAN;   // уход DS3231 за сутки, с (+ спешит), NAN — ещё не измерен
+    bool rtcDriftRough = false;    // замер короче недели: оценка грубая
 
     // --- Какие модули ответили при последней попытке ---
     bool hasScd40 = false;
@@ -96,6 +98,10 @@ struct Snapshot {
     uint32_t currencyAtMs = 0;
     uint32_t cryptoAtMs = 0;
     char netError[96] = "";        // последняя ошибка сети (для экрана и лога)
+    uint32_t cmcDay = 0;           // запросов к CoinMarketCap за сутки (UTC)
+    uint32_t cmcMonth = 0;         // и за месяц: у ключа есть месячный лимит
+    bool tgTokenBad = false;       // Telegram не принимает токен: тревоги не уходят
+    uint32_t tgDropped = 0;        // сообщений, которые Telegram не принял (с включения)
 
     // --- Звук (services/audio, services/voice) ---
     SoundMode sound = SoundMode::Idle;
@@ -107,7 +113,7 @@ struct Snapshot {
     char streamTitle[64] = "";     // что сейчас играет (если станция сообщает)
     int volume = 10;               // 0..21
     char voiceHeard[96] = "";      // последняя распознанная фраза
-    char reminderText[64] = "";    // последнее сработавшее напоминание (services/reminders)
+    char reminderText[112] = "";   // последнее сработавшее напоминание (services/reminders)
     uint32_t reminderSeq = 0;      // +1 при каждой сработке: экран показывает новое
     char voiceReply[160] = "";     // последний ответ (или ошибка голоса)
 };

@@ -17,6 +17,7 @@
 #include "core/state.h"
 #include "drivers/display.h"
 #include "services/ota_github.h"
+#include "services/restart.h"
 #include "ui/app.h"
 #include "ui/fonts.h"
 #include "ui/pages/pages.h"
@@ -183,7 +184,7 @@ static void openPrivacy() {
 // --- Калибровка касания -------------------------------------------------------------
 // Касание промахивается — откалибровать заново. Калибровка идёт при
 // включении (до запуска интерфейса), поэтому: отметка + перезагрузка.
-static void restartTimerCb(lv_timer_t*) { ESP.restart(); }
+static void restartTimerCb(lv_timer_t*) { restart::now(); }
 
 static void calibrateCb(lv_event_t* e) {
     display::requestCalibration();
@@ -215,14 +216,15 @@ static lv_obj_t* s_about = nullptr;
 
 static void refreshAbout() {
     const state::Snapshot s = state::get();
-    // Уход DS3231 меряется по времени из интернета, раз в сутки.
-    char drift[48];
+    // Уход DS3231 меряется по времени из интернета, раз в неделю.
+    char drift[64];
     if (!s.hasRtc) {
         snprintf(drift, sizeof(drift), "%s", t("нет", "none"));
     } else if (isnan(s.rtcDriftSPerDay)) {
-        snprintf(drift, sizeof(drift), "%s", t("уход ещё меряется (сутки)", "drift is being measured (a day)"));
+        snprintf(drift, sizeof(drift), "%s", t("уход ещё меряется (неделя)", "drift is being measured (a week)"));
     } else {
-        snprintf(drift, sizeof(drift), t("уход %+.1f с/сутки", "drift %+.1f s/day"), s.rtcDriftSPerDay);
+        snprintf(drift, sizeof(drift), t("уход %+.2f с/сутки%s", "drift %+.2f s/day%s"), s.rtcDriftSPerDay,
+                 s.rtcDriftRough ? t(" (грубо)", " (rough)") : "");
     }
     lv_label_set_text_fmt(
         s_about,
@@ -232,20 +234,26 @@ static void refreshAbout() {
           "Работает:  %lu ч %lu мин\n"
           "Память:  SRAM %lu КБ, PSRAM %lu КБ свободно\n"
           "Тумблеры и энкодер %s, камера %s, микрофон %s\n"
-          "Часы DS3231:  %s",
+          "Часы DS3231:  %s\n"
+          "Запросы к CoinMarketCap:  %lu за сутки, %lu за месяц\n"
+          "Telegram:  %s, не принято сообщений %lu",
           "Web page:  http://%s  (aegisdesk.local)\n"
           "Wi‑Fi:  %s, %d dBm\n"
           "Power:  %s\n"
           "Uptime:  %lu h %lu min\n"
           "Memory:  SRAM %lu KB, PSRAM %lu KB free\n"
           "Switches and encoder %s, camera %s, microphone %s\n"
-          "DS3231 clock:  %s"),
+          "DS3231 clock:  %s\n"
+          "CoinMarketCap requests:  %lu today, %lu this month\n"
+          "Telegram:  %s, messages refused %lu"),
         s.ip[0] ? s.ip : "—", s.wifiConnected ? WiFi.SSID().c_str() : t("нет", "none"), s.wifiRssi,
         s.usbPower ? "USB" : t("аккумулятор", "battery"),
         (unsigned long)(millis() / 3600000UL), (unsigned long)(millis() / 60000UL % 60),
         (unsigned long)(ESP.getFreeHeap() / 1024), (unsigned long)(ESP.getFreePsram() / 1024),
         s.hasExpander ? t("есть", "present") : t("нет (всё с экрана)", "none (touch only)"), s.camSwitchOn ? t("вкл", "on") : t("выкл", "off"),
-        s.micSwitchOn ? t("вкл", "on") : t("выкл", "off"), drift);
+        s.micSwitchOn ? t("вкл", "on") : t("выкл", "off"), drift, (unsigned long)s.cmcDay, (unsigned long)s.cmcMonth,
+        s.tgTokenBad ? t("неверный токен", "wrong token") : t("ошибок токена нет", "token is fine"),
+        (unsigned long)s.tgDropped);
 }
 
 static void openAbout() {

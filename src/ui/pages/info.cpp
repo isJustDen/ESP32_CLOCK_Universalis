@@ -29,8 +29,13 @@ using i18n::t;
 static void setFooter(lv_obj_t* label, uint32_t atMs, const state::Snapshot& s) {
     if (atMs != 0) {
         const uint32_t min = (millis() - atMs) / 60000;
+        // Старше часа — предупреждающим цветом: цифры на экране уже не «сейчас».
+        lv_obj_set_style_text_color(label, min >= 60 ? theme::warn() : theme::muted(), 0);
         if (min == 0) {
             lv_label_set_text(label, t("Обновлено только что", "Updated just now"));
+        } else if (min >= 60) {
+            lv_label_set_text_fmt(label, t("Данные устарели: %lu ч %lu мин назад", "Old data: %lu h %lu min ago"),
+                                  (unsigned long)(min / 60), (unsigned long)(min % 60));
         } else {
             lv_label_set_text_fmt(label, t("Обновлено %lu мин назад", "Updated %lu min ago"),
                                   (unsigned long)min);

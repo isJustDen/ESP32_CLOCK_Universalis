@@ -25,6 +25,7 @@ static constexpr uint8_t REG_TIME = 0x00;
 static constexpr uint8_t REG_STATUS = 0x0F;
 static constexpr uint8_t REG_TEMP = 0x11;
 static constexpr uint8_t STATUS_OSF = 0x80;
+static constexpr uint8_t HOUR_12H = 0x40;  // бит 6 регистра часов: 12-часовой режим
 
 // Время раньше этой даты считаем мусором (DS3231 после сброса стоит на 2000 г.).
 static constexpr uint32_t MIN_VALID_UNIX = 1735689600UL;  // 2025-01-01 00:00 UTC
@@ -70,6 +71,17 @@ static int32_t daysFromCivil(int32_t y, uint32_t m, uint32_t d) {
     return era * 146097 + static_cast<int32_t>(doe) - 719468;
 }
 
+// 7 регистров времени -> Unix (UTC). false — время не выставлено или часы
+// стоят в 12-часовом режиме (бит 6 часов): мы всегда пишем 24-часовой, значит
+// его выставил кто-то другой, и по маске 0x3F часы прочитались бы неверно.
+static bool decodeTime(const uint8_t* r, int64_t& out) {
+    if (r[2] & HOUR_12H) return false;
+    out = static_cast<int64_t>(daysFromCivil(2000 + fromBcd(r[6]), fromBcd(r[5] & 0x1F), fromBcd(r[4] & 0x3F))) *
+              86400 +
+          fromBcd(r[2] & 0x3F) * 3600 + fromBcd(r[1] & 0x7F) * 60 + fromBcd(r[0] & 0x7F);
+    return out >= MIN_VALID_UNIX;
+}
+
 bool begin() {
     uint8_t status = 0;
     if (!readRegs(REG_STATUS, &status, 1)) {
@@ -89,16 +101,8 @@ bool begin() {
         Serial.println("DS3231: ошибка чтения времени");
         return true;
     }
-    const uint8_t sec = fromBcd(r[0] & 0x7F);
-    const uint8_t min = fromBcd(r[1] & 0x7F);
-    const uint8_t hour = fromBcd(r[2] & 0x3F);  // храним в 24-часовом режиме
-    const uint8_t day = fromBcd(r[4] & 0x3F);
-    const uint8_t month = fromBcd(r[5] & 0x1F);
-    const uint16_t year = static_cast<uint16_t>(2000 + fromBcd(r[6]));
-
-    const int64_t unixTime = static_cast<int64_t>(daysFromCivil(year, month, day)) * 86400 +
-                             hour * 3600 + min * 60 + sec;
-    if (unixTime < MIN_VALID_UNIX) {
+    int64_t unixTime = 0;
+    if (!decodeTime(r, unixTime)) {
         Serial.println("DS3231: время не выставлено, ждём время из интернета");
         valid = false;
         return true;
@@ -110,9 +114,17 @@ bool begin() {
     settimeofday(&tv, nullptr);
     valid = true;
 
-    Serial.printf("DS3231: время %04u-%02u-%02u %02u:%02u:%02u UTC\n",
-                  year, month, day, hour, min, sec);
+    struct tm u;
+    gmtime_r(&tv.tv_sec, &u);
+    Serial.printf("DS3231: время %04d-%02d-%02d %02d:%02d:%02d UTC\n",
+                  u.tm_year + 1900, u.tm_mon + 1, u.tm_mday, u.tm_hour, u.tm_min, u.tm_sec);
     return true;
+}
+
+static int64_t systemUs() {
+    timeval tv;
+    gettimeofday(&tv, nullptr);
+    return static_cast<int64_t>(tv.tv_sec) * 1000000 + tv.tv_usec;
 }
 
 bool timeValid() {
@@ -123,9 +135,33 @@ bool saveSystemTime() {
     if (!present) {
         return false;
     }
-    const time_t now = time(nullptr);
-    if (static_cast<uint32_t>(now) < MIN_VALID_UNIX) {
+    if (time(nullptr) < static_cast<time_t>(MIN_VALID_UNIX)) {
         return false;  // системное время само ещё не выставлено
+    }
+    // Запись регистра секунд запускает секунду DS3231 с нуля. Поэтому пишем
+    // ровно в начале секунды: иначе DS3231 сразу отставал бы на 0..1 с, и это
+    // отставание выглядело бы как уход часов.
+    // Ждём без замка шины (датчики работают), замок берём за 20 мс до срока.
+    time_t now = 0;
+    bool locked = false;
+    for (int attempt = 0; attempt < 5 && !locked; ++attempt) {
+        timeval tv;
+        gettimeofday(&tv, nullptr);
+        const int32_t leftMs = static_cast<int32_t>((1000000 - tv.tv_usec) / 1000);
+        if (leftMs > 20) vTaskDelay(pdMS_TO_TICKS(leftMs - 20));
+        i2c_bus::lock();
+        gettimeofday(&tv, nullptr);
+        if (tv.tv_usec < 900000) {  // замок ждали долго, начало секунды пропустили
+            i2c_bus::unlock();
+            continue;
+        }
+        delayMicroseconds(1000000 - tv.tv_usec);
+        now = tv.tv_sec + 1;
+        locked = true;
+    }
+    if (!locked) {
+        Serial.println("DS3231: шина занята, время запишем в следующий раз");
+        return false;
     }
     struct tm t;
     gmtime_r(&now, &t);
@@ -138,7 +174,9 @@ bool saveSystemTime() {
         toBcd(static_cast<uint8_t>(t.tm_mon + 1)),
         toBcd(static_cast<uint8_t>(t.tm_year - 100)),      // tm_year считает от 1900
     };
-    if (!writeRegs(REG_TIME, r, sizeof(r))) {
+    const bool written = writeRegs(REG_TIME, r, sizeof(r));
+    i2c_bus::unlock();
+    if (!written) {
         return false;
     }
     // Сбросить флаг «время потеряно».
@@ -151,13 +189,38 @@ bool saveSystemTime() {
     return true;
 }
 
-bool readUnix(int64_t& out) {
-    if (!present || !valid) return false;
-    uint8_t r[7];
-    if (!readRegs(REG_TIME, r, sizeof(r))) return false;
-    out = static_cast<int64_t>(daysFromCivil(2000 + fromBcd(r[6]), fromBcd(r[5] & 0x1F), fromBcd(r[4] & 0x3F))) * 86400 +
-          fromBcd(r[2] & 0x3F) * 3600 + fromBcd(r[1] & 0x7F) * 60 + fromBcd(r[0] & 0x7F);
-    return out >= MIN_VALID_UNIX;
+Offset readOffset(int64_t& rtcMinusSystemMs) {
+    if (!present) return Offset::Busy;
+    if (!valid) return Offset::Invalid;
+    // DS3231 отдаёт только целые секунды. Чтобы узнать доли, ловим момент,
+    // когда секунда сменилась: в этот миг время DS3231 ровно целое.
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        uint8_t first = 0;
+        if (!readRegs(REG_TIME, &first, 1)) return Offset::Busy;
+        int64_t prevUs = systemUs();
+        const uint32_t startMs = millis();
+        while (millis() - startMs < 1500) {
+            vTaskDelay(pdMS_TO_TICKS(5));
+            uint8_t sec = 0;
+            if (!readRegs(REG_TIME, &sec, 1)) return Offset::Busy;
+            const int64_t nowUs = systemUs();
+            if (sec == first) {
+                prevUs = nowUs;
+                continue;
+            }
+            // Секунда сменилась где-то между двумя чтениями. Если между ними
+            // прошло много (шину держала камера), момент неточный — ещё раз.
+            if (nowUs - prevUs > 40000) break;
+            uint8_t r[7];
+            int64_t rtc = 0;
+            if (!readRegs(REG_TIME, r, sizeof(r))) return Offset::Busy;
+            if (systemUs() - nowUs > 500000) break;  // секунда могла уйти дальше
+            if (!decodeTime(r, rtc)) return Offset::Invalid;
+            rtcMinusSystemMs = rtc * 1000 - (prevUs + nowUs) / 2000;
+            return Offset::Ok;
+        }
+    }
+    return Offset::Busy;
 }
 
 float temperature() {

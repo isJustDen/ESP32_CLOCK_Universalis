@@ -5,14 +5,18 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
+#include <NetworkClientSecure.h>
 #include <WiFi.h>
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 
+#include <memory>
+
 #include "core/i18n.h"
 #include "core/settings.h"
 #include "core/state.h"
+#include "pem.h"
 #include "services/audio.h"
 #include "services/net_task.h"
 
@@ -24,6 +28,7 @@ struct Job {
 };
 
 static QueueHandle_t s_queue = nullptr;
+static constexpr size_t CA_SIZE = 3000;  // сертификат RSA-4096 — около 2 КБ
 
 bool configured() {
     return settings::get().voice.length() > 0;
@@ -83,11 +88,33 @@ static void process(const Job& job) {
         return;
     }
 
-    NetworkClient client;
+    // http:// — для домашней сети. Если сервер стоит вне её, нужен https://:
+    // иначе запись голоса и ключ X-Key идут открытым текстом. Сертификат
+    // сервера проверяем всегда: свой (настройка vca) или по встроенному набору
+    // корневых. Проверку не отключаем (setInsecure): тогда https не защищал бы.
+    static char ca[CA_SIZE];  // TLS читает сертификат по указателю, поэтому static
+    std::unique_ptr<NetworkClient> client;
+    if (base.startsWith("https://")) {
+        auto* tls = new NetworkClientSecure;
+        client.reset(tls);
+        tls->setHandshakeTimeout(8);  // с; по умолчанию 120 — дольше, чем ждёт audio
+        if (cfg.voiceCa.length() == 0) {
+            tls->useBuiltinCACertBundle();
+        } else if (pem::normalizeCert(cfg.voiceCa.c_str(), ca, sizeof(ca)) > 0) {
+            tls->setCACert(ca);
+        } else {
+            Serial.println("Голос: в настройке vca не сертификат");
+            showReply("", "Сертификат сервера голоса (vca) неверный");
+            audio::answerDone();
+            return;
+        }
+    } else {
+        client.reset(new NetworkClient);
+    }
     HTTPClient http;
     http.setConnectTimeout(3000);
     http.setTimeout(30000);  // распознавание + ответ + синтез на ноутбуке
-    if (!http.begin(client, base + "/api/voice")) {
+    if (!http.begin(*client, base + "/api/voice")) {
         showReply("", "Неверный адрес сервера голоса");
         audio::answerDone();
         return;
@@ -132,6 +159,13 @@ static void process(const Job& job) {
     if (sound[0] != '\0') {
         // Относительный адрес — на том же сервере.
         const String url = strncmp(sound, "http", 4) == 0 ? String(sound) : base + sound;
+        if (url.length() >= audio::URL_SIZE) {
+            // Обрезанный адрес не сыграл бы, и причины не было бы видно.
+            Serial.printf("Голос: адрес ответа длиннее %u символов (%u), звук не играю\n",
+                          (unsigned)(audio::URL_SIZE - 1), (unsigned)url.length());
+            audio::answerDone();
+            return;
+        }
         audio::playAnswer(url.c_str());
     } else {
         audio::answerDone();

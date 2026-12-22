@@ -46,30 +46,48 @@ static void test_ramp() {
 }
 
 // --- Уход DS3231 (lib/aegis_logic/clock_drift) ---
+static constexpr int64_t REF = 1800000000;
+static constexpr int64_t DAY_S = 86400;
+
 static void test_drift_first_sync_writes() {
-    const clock_drift::Step s = clock_drift::step(1800000000, 1800000000, 0);
+    const clock_drift::Step s = clock_drift::step(0, REF, 0);
     TEST_ASSERT_TRUE(s.write);
     TEST_ASSERT_TRUE(isnan(s.driftSPerDay));
 }
 
-static void test_drift_hourly_no_write() {
-    // Через час разница 0 — не трогаем, копим время для измерения.
-    const clock_drift::Step s = clock_drift::step(1800003600, 1800003600, 1800000000);
-    TEST_ASSERT_FALSE(s.write);
+static void test_drift_waits_a_week() {
+    TEST_ASSERT_FALSE(clock_drift::step(0, REF + 3600, REF).write);
+    TEST_ASSERT_FALSE(clock_drift::step(700, REF + 6 * DAY_S, REF).write);
 }
 
-static void test_drift_after_day() {
-    // Сутки, DS3231 спешит на 1 с.
-    const clock_drift::Step s = clock_drift::step(1800086401, 1800086400, 1800000000);
+static void test_drift_after_week() {
+    // Неделя, DS3231 спешит на 1,4 с: +0,2 с/сутки, замер точный.
+    const clock_drift::Step s = clock_drift::step(1400, REF + 7 * DAY_S, REF);
     TEST_ASSERT_TRUE(s.write);
-    TEST_ASSERT_FLOAT_WITHIN(0.01f, 1.0f, s.driftSPerDay);
+    TEST_ASSERT_FALSE(s.rough);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.2f, s.driftSPerDay);
+}
+
+static void test_drift_good_module_no_false_alarm() {
+    // Исправный модуль, время записано в 0,9 с секунды (отстаёт на 0,9 с).
+    // Через сутки — ни замера, ни тревоги; через неделю — далеко от порога.
+    const clock_drift::Step day = clock_drift::step(-900, REF + DAY_S, REF);
+    TEST_ASSERT_FALSE(day.write);
+    TEST_ASSERT_TRUE(isnan(day.driftSPerDay));
+    const clock_drift::Step week = clock_drift::step(-900, REF + 7 * DAY_S, REF);
+    TEST_ASSERT_TRUE(fabsf(week.driftSPerDay) < 0.2f);
 }
 
 static void test_drift_far_off() {
-    // 12 часов, отстаёт на 3 с: переписать и посчитать -6 с/сутки.
-    const clock_drift::Step s = clock_drift::step(1800043197, 1800043200, 1800000000);
+    // 12 часов, отстаёт на 3 с: переписать сразу, -6 с/сутки, оценка грубая.
+    const clock_drift::Step s = clock_drift::step(-3000, REF + DAY_S / 2, REF);
     TEST_ASSERT_TRUE(s.write);
+    TEST_ASSERT_TRUE(s.rough);
     TEST_ASSERT_FLOAT_WITHIN(0.01f, -6.0f, s.driftSPerDay);
+    // За час — переписать, но уход не считать.
+    const clock_drift::Step h = clock_drift::step(-3000, REF + 3600, REF);
+    TEST_ASSERT_TRUE(h.write);
+    TEST_ASSERT_TRUE(isnan(h.driftSPerDay));
 }
 
 static int runAll() {
@@ -78,8 +96,9 @@ static int runAll() {
     RUN_TEST(test_should_ring);
     RUN_TEST(test_ramp);
     RUN_TEST(test_drift_first_sync_writes);
-    RUN_TEST(test_drift_hourly_no_write);
-    RUN_TEST(test_drift_after_day);
+    RUN_TEST(test_drift_waits_a_week);
+    RUN_TEST(test_drift_after_week);
+    RUN_TEST(test_drift_good_module_no_false_alarm);
     RUN_TEST(test_drift_far_off);
     return UNITY_END();
 }

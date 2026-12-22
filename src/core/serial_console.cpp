@@ -10,6 +10,7 @@
 #include "core/state.h"
 #include "drivers/i2c_bus.h"
 #include "services/net_task.h"
+#include "services/restart.h"
 
 namespace serial_console {
 
@@ -19,7 +20,7 @@ static void printHelp() {
     Serial.println("Команды:");
     Serial.println("  show                  настройки (ключи скрыты)");
     Serial.println("  set <имя> <значение>  ssid, pass, owm, city, cmc, tz,");
-    Serial.println("                        tg, chat, report, webpass, voice, vkey, vol, radio, wake, wakecut, night, nightbri, bri, leds, ledbri,\n"
+    Serial.println("                        tg, chat, report, webpass, voice, vkey, vca, vol, radio, wake, wakecut, night, nightbri, bri, leds, ledbri,\n"
                    "                        co2asc, quiet, alarm, alarmdays, alarmst, lang, cam, mic, dim, dimbri, co2warn, pmwarn, radmin, away, ota");
     Serial.println("                        пример: set city Petropavlovsk,KZ");
     Serial.println("  status                Wi-Fi, время, свежесть данных");
@@ -95,7 +96,7 @@ static void execute(String line) {
         } else if (settings::set(name, value)) {
             Serial.printf("Сохранено: %s\n", name.c_str());
         } else {
-            Serial.println("Не знаю такой настройки. Есть: ssid, pass, owm, city, cmc, tz, tg, chat, report, webpass, voice, vkey, vol, radio, wake, wakecut, night, nightbri, bri, leds, ledbri, co2asc, quiet, alarm, alarmdays, alarmst, lang, cam, mic, dim, dimbri, co2warn, pmwarn, radmin, away, ota");
+            Serial.println("Не знаю такой настройки. Есть: ssid, pass, owm, city, cmc, tz, tg, chat, report, webpass, voice, vkey, vca, vol, radio, wake, wakecut, night, nightbri, bri, leds, ledbri, co2asc, quiet, alarm, alarmdays, alarmst, lang, cam, mic, dim, dimbri, co2warn, pmwarn, radmin, away, ota");
         }
     } else if (cmd == "status") {
         printStatus();
@@ -108,7 +109,7 @@ static void execute(String line) {
         Serial.println("Перезагрузка...");
         Serial.flush();
         delay(200);
-        ESP.restart();
+        restart::now();
     } else if (cmd == "co2cal") {
         const int ppm = rest.toInt();
         if (ppm < 380 || ppm > 2000) {
@@ -136,7 +137,7 @@ void poll() {
                 execute(s_line);
                 s_line = "";
             }
-        } else if (s_line.length() < 1000) {  // длинная строка — список радиостанций
+        } else if (s_line.length() < 3500) {  // длинная строка — список радиостанций, сертификат
             s_line += c;
         }
     }

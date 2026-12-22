@@ -13,6 +13,7 @@
 #include "core/i18n.h"
 #include "core/state.h"
 #include "services/audio.h"
+#include "telegram_data.h"
 
 namespace reminders {
 
@@ -21,6 +22,8 @@ static constexpr time_t MIN_VALID_TIME = 1735689600;  // 2025-01-01
 static Item s_items[MAX];
 static int s_count = 0;
 static SemaphoreHandle_t s_mutex = nullptr;
+static volatile uint32_t s_version = 0;  // меняется под мьютексом
+static constexpr uint32_t LATE_S = 5 * 60;  // опоздание больше — «пропущено»
 
 // Список всегда отсортирован по времени: ближайшее — первое.
 static void sortItems() {
@@ -36,6 +39,7 @@ static void sortItems() {
 }
 
 static void save() {
+    s_version = s_version + 1;
     Preferences p;
     p.begin("rem", false);
     p.putBytes("list", s_items, sizeof(Item) * s_count);
@@ -64,6 +68,7 @@ bool add(uint32_t when, const char* text) {
         Item& it = s_items[s_count++];
         it.when = when;
         snprintf(it.text, sizeof(it.text), "%s", text && *text ? text : i18n::t("Напоминание", "Reminder"));
+        telegram_data::trimUtf8(it.text);  // длинный текст обрезан — без половины буквы в конце
         sortItems();
         save();
     }
@@ -80,9 +85,15 @@ int list(Item* out, int max) {
     return n;
 }
 
-bool remove(int index) {
+uint32_t version() { return s_version; }
+
+bool remove(const Item& item) {
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    const bool ok = index >= 0 && index < s_count;
+    int index = 0;
+    while (index < s_count && (s_items[index].when != item.when || strcmp(s_items[index].text, item.text) != 0)) {
+        ++index;
+    }
+    const bool ok = index < s_count;
     if (ok) {
         memmove(&s_items[index], &s_items[index + 1], sizeof(Item) * (s_count - index - 1));
         --s_count;
@@ -92,12 +103,30 @@ bool remove(int index) {
     return ok;
 }
 
-static void fire(const Item& it) {
+static void fire(const Item& it, time_t now) {
     Serial.println("Напоминание: сработало");  // текст в лог не пишем: он личный
-    alerts::post("🔔 %s", it.text);
+    // Часы были выключены в нужный момент: сказать, что это не «сейчас».
+    char text[sizeof(state::Snapshot::reminderText)];
+    char late[48] = "";
+    if (static_cast<uint32_t>(now) - it.when > LATE_S) {
+        const time_t when = it.when;
+        struct tm w, n;
+        localtime_r(&when, &w);
+        localtime_r(&now, &n);
+        if (w.tm_yday == n.tm_yday && w.tm_year == n.tm_year) {
+            snprintf(late, sizeof(late), i18n::t(" (пропущено, было в %02d:%02d)", " (missed, was at %02d:%02d)"),
+                     w.tm_hour, w.tm_min);
+        } else {
+            snprintf(late, sizeof(late),
+                     i18n::t(" (пропущено, было %02d.%02d в %02d:%02d)", " (missed, was on %02d.%02d at %02d:%02d)"),
+                     w.tm_mday, w.tm_mon + 1, w.tm_hour, w.tm_min);
+        }
+    }
+    snprintf(text, sizeof(text), "%s%s", it.text, late);
+    alerts::post("🔔 %s", text);
     audio::beep();
     state::modify([&](state::Snapshot& s) {
-        snprintf(s.reminderText, sizeof(s.reminderText), "%s", it.text);
+        snprintf(s.reminderText, sizeof(s.reminderText), "%s", text);
         s.reminderSeq++;
     });
 }
@@ -118,7 +147,7 @@ static void taskBody(void*) {
             have = true;
         }
         xSemaphoreGive(s_mutex);
-        if (have) fire(due);  // по одному за проход: несколько подряд — раз в 2 с
+        if (have) fire(due, now);  // по одному за проход: несколько подряд — раз в 2 с
     }
 }
 

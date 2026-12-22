@@ -313,5 +313,9 @@ if __name__ == "__main__":
     import uvicorn
 
     port = int(os.environ.get("AEGIS_PORT", "8765"))
+    # Сервер вне домашней сети: без https запись голоса и ключ идут открытым
+    # текстом. Файлы сертификата и ключа — в .env (см. README, раздел «HTTPS»).
+    cert = os.environ.get("AEGIS_TLS_CERT") or None
+    cert_key = os.environ.get("AEGIS_TLS_KEY") or None
     # 0.0.0.0 — слушать домашнюю сеть, иначе часы не достучатся.
-    uvicorn.run(app, host="0.0.0.0", port=port)
+    uvicorn.run(app, host="0.0.0.0", port=port, ssl_certfile=cert, ssl_keyfile=cert_key)

@@ -26,6 +26,8 @@ bool begin() {
     }
     Serial.printf("RadSens: чип 0x%02X, прошивка %u, чувствительность %u имп/мкР\n",
                   id, sensor.getFirmwareVersion(), sensor.getSensitivity());
+    // Импульсы, накопленные до этого момента, — не «с прошлого чтения».
+    lastTotal = sensor.getNumberOfPulses();
     started = true;
     return true;
 }
@@ -40,7 +42,9 @@ bool read(Data& out) {
     out.dynamicUrh = dyn > 0.0f ? dyn : NAN;
     out.staticUrh = stat > 0.0f ? stat : NAN;
     const uint32_t total = sensor.getNumberOfPulses();
-    out.pulses = total - lastTotal;
+    // Сумма только растёт (при ошибке I2C библиотека её не меняет), но если
+    // она всё же сбросится, беззнаковое вычитание дало бы ~4 млрд импульсов.
+    out.pulses = total >= lastTotal ? total - lastTotal : 0;
     lastTotal = total;
     return !isnan(out.dynamicUrh);
 }

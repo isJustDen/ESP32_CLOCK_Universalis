@@ -159,6 +159,45 @@ static void test_tube_pulses_keep_alive() {
     TEST_ASSERT_TRUE(w.ok());
 }
 
+static void test_tube_reset_after_module_return() {
+    // Модуля не было 20 минут: первое чтение с нулём импульсов — не отказ трубки.
+    TubeWatch w(15 * 60000UL);
+    w.update(1000, 3);
+    const uint32_t back = 1000 + 20 * 60000UL;
+    w.reset(back);
+    TEST_ASSERT_EQUAL(TubeEvent::None, w.update(back + 1000, 0));
+    TEST_ASSERT_TRUE(w.ok());
+    TEST_ASSERT_EQUAL(TubeEvent::Failed, w.update(back + 15 * 60000UL, 0));
+}
+
+static void test_module_lost_and_returned() {
+    ModuleWatch w(5 * 60000UL);
+    TEST_ASSERT_EQUAL(ModuleEvent::None, w.update(1000, true, true));
+    TEST_ASSERT_EQUAL(ModuleEvent::None, w.update(1000 + 4 * 60000UL, false, false));
+    TEST_ASSERT_EQUAL(ModuleEvent::Lost, w.update(1000 + 5 * 60000UL, false, false));
+    TEST_ASSERT_EQUAL(ModuleEvent::None, w.update(1000 + 9 * 60000UL, false, false));  // одно сообщение
+    // Отзывается по адресу, но показаний нет — ещё не вернулся.
+    TEST_ASSERT_EQUAL(ModuleEvent::None, w.update(1000 + 10 * 60000UL, true, false));
+    TEST_ASSERT_EQUAL(ModuleEvent::Returned, w.update(1000 + 11 * 60000UL, true, true));
+    TEST_ASSERT_EQUAL(ModuleEvent::None, w.update(1000 + 12 * 60000UL, true, true));
+}
+
+static void test_module_never_connected_is_silent() {
+    ModuleWatch w(5 * 60000UL);
+    for (uint32_t m = 0; m < 60; ++m) TEST_ASSERT_EQUAL(ModuleEvent::None, w.update(m * 60000UL, false, false));
+    TEST_ASSERT_FALSE(w.seen());
+}
+
+static void test_gap_restarts_hold() {
+    // Выше порога, потом модуль пропал на 10 минут: одно чтение после
+    // возврата — ещё не «3 минуты подряд».
+    Alarm a;
+    a.update(0, 50.0f, 15.0f);
+    a.dataGap();
+    TEST_ASSERT_EQUAL(Event::None, a.update(10 * MIN, 50.0f, 15.0f));
+    TEST_ASSERT_EQUAL(Event::AlarmStarted, a.update(13 * MIN, 50.0f, 15.0f));
+}
+
 static int runAll() {
     UNITY_BEGIN();
     RUN_TEST(test_threshold);
@@ -175,6 +214,10 @@ static int runAll() {
     RUN_TEST(test_baseline_restore);
     RUN_TEST(test_tube_silence);
     RUN_TEST(test_tube_pulses_keep_alive);
+    RUN_TEST(test_tube_reset_after_module_return);
+    RUN_TEST(test_module_lost_and_returned);
+    RUN_TEST(test_module_never_connected_is_silent);
+    RUN_TEST(test_gap_restarts_hold);
     return UNITY_END();
 }
 

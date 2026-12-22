@@ -9,6 +9,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "telegram_data.h"
+
 namespace alerts {
 
 static constexpr UBaseType_t QUEUE_LEN = 16;
@@ -22,7 +24,7 @@ static QueueHandle_t s_queue = nullptr;
 
 void begin() {
     if (s_queue == nullptr) {
-        // 16 x 200 байт = 3,2 КБ. Элемент копируется в очередь целиком.
+        // 16 x 400 байт = 6,4 КБ. Элемент копируется в очередь целиком.
         s_queue = xQueueCreate(QUEUE_LEN, sizeof(Item));
     }
 }
@@ -31,6 +33,7 @@ static void push(bool urgent, const char* fmt, va_list args) {
     Item item;
     item.urgent = urgent;
     vsnprintf(item.text, sizeof(item.text), fmt, args);
+    telegram_data::trimUtf8(item.text);  // обрезка не должна оставить половину буквы
 
     Serial.printf("ТРЕВОГА/СОБЫТИЕ: %s\n", item.text);
     if (s_queue == nullptr || xQueueSend(s_queue, &item, 0) != pdTRUE) {

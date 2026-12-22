@@ -45,6 +45,23 @@ int parseUpdates(const char* json, size_t len, Message* out, int64_t& lastUpdate
 // Собрать JSON для sendMessage. Возвращает длину или 0, если не влезло.
 size_t buildSendMessage(int64_t chatId, const char* text, char* out, size_t outSize);
 
+// Длина текста без оборванного последнего символа UTF-8 (после обрезки snprintf).
+size_t utf8SafeLength(const char* text);
+// Отрезать такой хвост на месте.
+void trimUtf8(char* text);
+
+// Что делать с сообщением после ответа Telegram.
+enum class SendVerdict {
+    Ok,
+    Retry,     // нет связи, 5xx, 429: повторить позже
+    BadToken,  // 401 и 404 — неверный токен: ни одно сообщение не уйдёт, пока его не исправят
+    Drop,      // 400, 403...: повтор не поможет, снять, чтобы не держать остальные
+};
+SendVerdict sendVerdict(int httpCode);
+
+// Сколько секунд просит подождать Telegram при 429, 0 — не сказано.
+uint32_t parseRetryAfter(const char* json, size_t len);
+
 // Команда из текста без «/» и без «@имя_бота», в нижнем регистре (латиница).
 // «привет» (не команда) -> пустая строка.
 void commandOf(const char* text, char* out, size_t outSize);

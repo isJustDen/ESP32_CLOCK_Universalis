@@ -73,8 +73,11 @@ void radiation(const state::Snapshot& s, char* out, size_t size) {
     add(out, size, t("Свой фон %s, порог тревоги %s мкР/ч\n", "Background %s, alarm threshold %s µR/h\n"),
         val(b, 16, "%.1f", s.radBaseline), val(c, 16, "%.1f", s.radThreshold));
     if (!s.radTubeOk) {
-        add(out, size, "%s", t("⚠️ Трубка 15 минут не даёт импульсов: счётчик неисправен\n",
-                               "⚠️ No tube pulses for 15 minutes: the counter is faulty\n"));
+        add(out, size, "%s", s.hasRadsens
+                                 ? t("⚠️ Трубка 15 минут не даёт импульсов: счётчик неисправен\n",
+                                     "⚠️ No tube pulses for 15 minutes: the counter is faulty\n")
+                                 : t("⚠️ RadSens не отвечает: радиация не контролируется\n",
+                                     "⚠️ RadSens does not answer: radiation is not monitored\n"));
     }
     if (isnan(s.radBaseline)) {
         add(out, size, "%s", t("(свой фон набирается первый час после включения)\n",

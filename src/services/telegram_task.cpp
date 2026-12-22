@@ -119,8 +119,13 @@ static void alarmCommand(const char* arg, char* reply, size_t size) {
     }
 }
 
+// Список, который человек видел последним: по нему понимаем «/remind del 2».
+static reminders::Item s_shown[reminders::MAX];
+static int s_shownCount = 0;
+
 // /remind — список, /remind 18:30 текст, /remind 30m текст, /remind del 2.
 static void remindCommand(const char* arg, char* reply, size_t size) {
+    const char* head = "";
     const time_t now = time(nullptr);
     if (now < MIN_VALID_TIME) {
         snprintf(reply, size, "%s", i18n::t("Время ещё не известно, напоминания пока не работают",
@@ -128,12 +133,19 @@ static void remindCommand(const char* arg, char* reply, size_t size) {
         return;
     }
     if (strncmp(arg, "del ", 4) == 0) {
+        // Номер — из последнего списка, который видел человек, а не из
+        // текущего: пока он отвечал, одно могло сработать.
         const int n = atoi(arg + 4);
-        snprintf(reply, size, "%s", reminders::remove(n - 1) ? i18n::t("🗑 Удалено", "🗑 Deleted")
-                                                              : i18n::t("Нет такого номера", "No such number"));
-        return;
-    }
-    if (*arg != '\0') {
+        if (n < 1 || n > s_shownCount) {
+            head = i18n::t("Такого номера в последнем списке нет. Вот список:\n",
+                           "No such number in the last list. Here is the list:\n");
+        } else if (reminders::remove(s_shown[n - 1])) {
+            head = i18n::t("🗑 Удалено.\n", "🗑 Deleted.\n");
+        } else {
+            head = i18n::t("Это напоминание уже сработало или удалено.\n",
+                           "That reminder has already fired or been deleted.\n");
+        }
+    } else if (*arg != '\0') {
         struct tm lt;
         localtime_r(&now, &lt);
         const char* text = "";
@@ -149,9 +161,9 @@ static void remindCommand(const char* arg, char* reply, size_t size) {
             return;
         }
     }
-    reminders::Item items[reminders::MAX];
-    const int n = reminders::list(items, reminders::MAX);
-    size_t used = snprintf(reply, size, "%s", n == 0 ? i18n::t("🔔 Напоминаний нет. Поставить: /remind 18:30 текст",
+    reminders::Item* items = s_shown;
+    const int n = s_shownCount = reminders::list(items, reminders::MAX);
+    size_t used = snprintf(reply, size, "%s%s", head, n == 0 ? i18n::t("🔔 Напоминаний нет. Поставить: /remind 18:30 текст",
                                                              "🔔 No reminders. Add: /remind 18:30 text")
                                                      : i18n::t("🔔 Напоминания:\n", "🔔 Reminders:\n"));
     for (int i = 0; i < n && used < size; ++i) {
@@ -210,11 +222,23 @@ static String apiUrl(const String& token, const char* method) {
     return String("https://api.telegram.org/bot") + token + "/" + method;
 }
 
-// POST sendMessage. true — Telegram принял сообщение.
+// Telegram попросил подождать (429): до этого момента ничего не шлём.
+static uint32_t s_holdStartMs = 0;
+static uint32_t s_holdMs = 0;
+static bool onHold() { return s_holdMs != 0 && millis() - s_holdStartMs < s_holdMs; }
+
+static void setTokenBad(bool bad) {
+    state::modify([&](state::Snapshot& s) { s.tgTokenBad = bad; });
+}
+
+// POST sendMessage. false — не ушло, но позже может уйти: повторить.
+// true — Telegram принял или сообщение снято: повтор не поможет, а оно
+// держало бы за собой все следующие тревоги (разбор 19.12).
 static bool sendText(const String& token, int64_t chatId, const char* text) {
     static char body[1400];
     if (telegram_data::buildSendMessage(chatId, text, body, sizeof(body)) == 0) {
         Serial.println("Telegram: сообщение слишком длинное");
+        state::modify([](state::Snapshot& s) { ++s.tgDropped; });
         return true;  // повторять бессмысленно
     }
     if (!s_http.begin(s_client, apiUrl(token, "sendMessage"))) {
@@ -222,14 +246,27 @@ static bool sendText(const String& token, int64_t chatId, const char* text) {
     }
     s_http.addHeader("Content-Type", "application/json");
     const int code = s_http.POST(reinterpret_cast<uint8_t*>(body), strlen(body));
-    if (code != HTTP_CODE_OK) {
-        // 401 — неверный токен, 400 «chat not found» — неверный chat или
-        // ты ещё не нажал «Start» в боте.
-        Serial.printf("Telegram: sendMessage HTTP %d %s\n", code,
-                      code > 0 ? s_http.getString().substring(0, 120).c_str() : "");
-    }
+    const String answer = code > 0 && code != HTTP_CODE_OK ? s_http.getString() : String();
     s_http.end();
-    return code == HTTP_CODE_OK;
+    using telegram_data::SendVerdict;
+    const SendVerdict verdict = telegram_data::sendVerdict(code);
+    if (verdict == SendVerdict::Ok) return true;
+    // 401 и 404 — неверный токен, 400 «chat not found» — неверный chat или
+    // ты ещё не нажал «Start» в боте, 403 — бот заблокирован.
+    Serial.printf("Telegram: sendMessage HTTP %d %s\n", code, answer.substring(0, 120).c_str());
+    if (code == 429) {
+        const uint32_t sec = telegram_data::parseRetryAfter(answer.c_str(), answer.length());
+        s_holdStartMs = millis();
+        s_holdMs = (sec > 0 ? sec : 30) * 1000UL;
+        Serial.printf("Telegram: слишком часто, жду %lu с\n", (unsigned long)(s_holdMs / 1000));
+    }
+    if (verdict == SendVerdict::BadToken) setTokenBad(true);
+    if (verdict == SendVerdict::Drop) {
+        state::modify([](state::Snapshot& s) { ++s.tgDropped; });
+        Serial.println("Telegram: сообщение не принято, повторять не буду");
+        return true;
+    }
+    return false;
 }
 
 // /photo: снимок с камеры. Тело запроса собирается целиком в PSRAM
@@ -503,12 +540,14 @@ static bool pollUpdates(const String& token, int64_t allowedChat) {
     const int code = s_http.GET();
     if (code != HTTP_CODE_OK) {
         Serial.printf("Telegram: getUpdates HTTP %d%s\n", code,
-                      code == 401 ? " (неверный токен: set tg ...)" : "");
+                      code == 401 || code == 404 ? " (неверный токен: set tg ...)" : "");
+        if (code == 401 || code == 404) setTokenBad(true);
         s_http.end();
         return false;
     }
     const String body = s_http.getString();
     s_http.end();
+    setTokenBad(false);  // токен принят
 
     static telegram_data::Message msgs[telegram_data::MAX_MESSAGES];
     const int n = telegram_data::parseUpdates(body.c_str(), body.length(), msgs, s_lastUpdateId);
@@ -581,6 +620,7 @@ static void taskBody(void*) {
         const settings::Config cfg = settings::get();
         const int64_t chat = cfg.tgChat.length() > 0 ? atoll(cfg.tgChat.c_str()) : 0;
 
+        if (cfg.tgToken.length() == 0) setTokenBad(false);  // бота выключили — предупреждать не о чем
         if (cfg.tgToken.length() == 0 || WiFi.status() != WL_CONNECTED) {
             vTaskDelay(pdMS_TO_TICKS(2000));
             continue;
@@ -593,7 +633,7 @@ static void taskBody(void*) {
         }
 
         // 1. Тревоги из очереди. Не отправилось — пробуем то же сообщение позже.
-        if (chat != 0) {
+        if (chat != 0 && !onHold()) {
             while (hasPending || alerts::take(pending, sizeof(pending), 0, pendingUrgent)) {
                 if (!pendingUrgent && quietNow(cfg)) {
                     Serial.println("Telegram: тихий режим, несрочное не отправлено");

@@ -59,6 +59,10 @@ public:
     // таймеры не двигает.
     Event update(uint32_t nowMs, float dynamicUrh, float baselineUrh);
 
+    // В данных был разрыв (модуль пропадал): начатый отсчёт 3 минут уже не
+    // «подряд», начинаем его заново. Сама тревога, если шла, остаётся.
+    void dataGap() { crossing_ = false; }
+
     bool active() const { return active_; }
 
     // Нижняя граница порога (настройка radmin). Тревога не сбрасывается.
@@ -125,6 +129,15 @@ public:
     // Первый вызов только запоминает время.
     TubeEvent update(uint32_t nowMs, uint32_t pulses);
 
+    // Модуль вернулся после пропажи: пока его не было, импульсы не считались,
+    // поэтому тишину меряем заново. Иначе первое же чтение с нулём дало бы
+    // ложное «15 минут ни одного импульса». Отказ, если он был, не снимаем:
+    // его снимет первый импульс.
+    void reset(uint32_t nowMs) {
+        started_ = true;
+        lastPulseMs_ = nowMs;
+    }
+
     bool ok() const { return ok_; }
 
 private:
@@ -132,6 +145,32 @@ private:
     uint32_t lastPulseMs_ = 0;
     bool started_ = false;
     bool ok_ = true;
+};
+
+// Связь с самим модулем RadSens. TubeWatch молчит, когда модуля нет на шине
+// (отошёл провод, зависла I2C), и тревога тоже: решать не по чему. Поэтому
+// отдельный сторож: модуль был и пропал дольше lostMs — одно сообщение,
+// вернулся — ещё одно. Модуля не было с самого включения — молчим
+// (он может быть просто не подключён).
+enum class ModuleEvent { None, Lost, Returned };
+
+class ModuleWatch {
+public:
+    explicit ModuleWatch(uint32_t lostMs = 5UL * 60UL * 1000UL) : lostMs_(lostMs) {}
+
+    // detected — модуль найден на шине, gotData — в этот раз отдал показания.
+    // Возвратом считаем только показания: модуль, который отзывается по
+    // адресу, но не меряет, радиацию не контролирует.
+    ModuleEvent update(uint32_t nowMs, bool detected, bool gotData);
+
+    // Модуль хоть раз был найден с момента включения.
+    bool seen() const { return seen_; }
+
+private:
+    uint32_t lostMs_;
+    uint32_t lastGoodMs_ = 0;
+    bool seen_ = false;
+    bool lost_ = false;
 };
 
 }  // namespace radiation

@@ -130,6 +130,36 @@ static void test_parse_duration() {
     TEST_ASSERT_EQUAL_INT32(-1, parseDuration(""));
 }
 
+static void test_utf8_tail() {
+    char a[] = "тест";  // 8 байт
+    TEST_ASSERT_EQUAL(8, telegram_data::utf8SafeLength(a));
+    a[7] = '\0';  // половина «т»
+    telegram_data::trimUtf8(a);
+    TEST_ASSERT_EQUAL_STRING("тес", a);
+    char b[] = "ok \xF0\x9F\x94";  // смайлик без последнего байта
+    telegram_data::trimUtf8(b);
+    TEST_ASSERT_EQUAL_STRING("ok ", b);
+    TEST_ASSERT_EQUAL(4, telegram_data::utf8SafeLength("\xF0\x9F\x94\x94"));
+    TEST_ASSERT_EQUAL(0, telegram_data::utf8SafeLength(""));
+    char out[200];
+    telegram_data::buildSendMessage(1, "да\xD0", out, sizeof(out));
+    TEST_ASSERT_NOT_NULL(strstr(out, "\"да\""));
+}
+
+static void test_send_verdict() {
+    using V = telegram_data::SendVerdict;
+    TEST_ASSERT_TRUE(telegram_data::sendVerdict(200) == V::Ok);
+    TEST_ASSERT_TRUE(telegram_data::sendVerdict(-1) == V::Retry);
+    TEST_ASSERT_TRUE(telegram_data::sendVerdict(429) == V::Retry);
+    TEST_ASSERT_TRUE(telegram_data::sendVerdict(502) == V::Retry);
+    TEST_ASSERT_TRUE(telegram_data::sendVerdict(400) == V::Drop);
+    TEST_ASSERT_TRUE(telegram_data::sendVerdict(403) == V::Drop);
+    TEST_ASSERT_TRUE(telegram_data::sendVerdict(401) == V::BadToken);
+    const char* j = "{\"ok\":false,\"error_code\":429,\"parameters\":{\"retry_after\":35}}";
+    TEST_ASSERT_EQUAL_UINT32(35, telegram_data::parseRetryAfter(j, strlen(j)));
+    TEST_ASSERT_EQUAL_UINT32(0, telegram_data::parseRetryAfter("x", 1));
+}
+
 static int runAll() {
     UNITY_BEGIN();
     RUN_TEST(test_parse_two_messages);
@@ -141,6 +171,8 @@ static int runAll() {
     RUN_TEST(test_photo_head_and_tail);
     RUN_TEST(test_local_addresses);
     RUN_TEST(test_parse_duration);
+    RUN_TEST(test_utf8_tail);
+    RUN_TEST(test_send_verdict);
     return UNITY_END();
 }
 

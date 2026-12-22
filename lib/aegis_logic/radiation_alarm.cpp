@@ -104,4 +104,21 @@ TubeEvent TubeWatch::update(uint32_t nowMs, uint32_t pulses) {
     return TubeEvent::None;
 }
 
+ModuleEvent ModuleWatch::update(uint32_t nowMs, bool detected, bool gotData) {
+    if (gotData || (detected && !seen_)) {
+        seen_ = true;
+        lastGoodMs_ = nowMs;
+        if (gotData && lost_) {
+            lost_ = false;
+            return ModuleEvent::Returned;
+        }
+        return ModuleEvent::None;
+    }
+    if (seen_ && !lost_ && nowMs - lastGoodMs_ >= lostMs_) {
+        lost_ = true;
+        return ModuleEvent::Lost;
+    }
+    return ModuleEvent::None;
+}
+
 }  // namespace radiation

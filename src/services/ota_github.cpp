@@ -14,6 +14,8 @@
 #include "core/settings.h"
 #include "core/state.h"
 #include "services/audio.h"
+#include "services/restart.h"
+#include "services/rollback.h"
 
 namespace ota_github {
 
@@ -122,7 +124,8 @@ static void installTask(void*) {
             setStatus(t("Готово, перезагружаюсь", "Done, restarting"));
             alerts::info(t("Прошивка обновлена до %s, перезагрузка", "Firmware updated to %s, restarting"), s_remote);
             vTaskDelay(pdMS_TO_TICKS(5000));  // дать боту отправить сообщение
-            ESP.restart();
+            rollback::expectNewFirmware();
+            restart::now();
         } else {
             snprintf(msg, sizeof(msg), t("Ошибка: %s. Осталась старая", "Error: %s. Old firmware kept"),
                      updater.getLastErrorString().c_str());

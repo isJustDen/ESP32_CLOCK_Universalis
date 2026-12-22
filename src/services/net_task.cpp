@@ -16,6 +16,7 @@
 #include "core/state.h"
 #include "drivers/rtc_ds3231.h"
 #include "net_data.h"
+#include "request_budget.h"
 
 namespace net_task {
 
@@ -23,7 +24,9 @@ namespace net_task {
 static constexpr uint32_t WEATHER_PERIOD_MS = 15UL * 60 * 1000;
 static constexpr uint32_t CURRENCY_PERIOD_MS = 60UL * 60 * 1000;
 static constexpr uint32_t CRYPTO_PERIOD_MS = 15UL * 60 * 1000;
-static constexpr uint32_t RETRY_MS = 2UL * 60 * 1000;          // после ошибки
+// Индексы меняются раз в сутки: чаще спрашивать — только тратить лимит запросов.
+static constexpr uint32_t CRYPTO_INDEX_PERIOD_MS = 6UL * 60 * 60 * 1000;
+// После ошибки пауза растёт: 2, 4, 8... 60 мин (lib/aegis_logic/request_budget).
 static constexpr uint32_t WIFI_RETRY_MS = 20UL * 1000;         // новая попытка подключения
 static constexpr uint32_t HTTP_TIMEOUT_MS = 10000;
 
@@ -44,53 +47,99 @@ static void onTimeSync(struct timeval*) {
 // Время из интернета пришло: сверить с DS3231, измерить уход, при нужде
 // переписать (логика — lib/aegis_logic/clock_drift). Опорное время и
 // последний уход хранятся в NVS «rtc», чтобы пережить перезагрузку.
+// Ключи ref2/drift2: старые ref и drift записаны прежним неточным способом
+// (ошибка до 1 с), брать их в расчёт нельзя.
 static bool syncRtc() {
     Preferences p;
     p.begin("rtc", false);
-    const int64_t ref = p.getLong64("ref", 0);
-    float drift = p.getFloat("drift", NAN);
+    const int64_t ref = p.getLong64("ref2", 0);
+    float drift = p.getFloat("drift2", NAN);
+    bool rough = p.getBool("rough", false);
     const time_t now = time(nullptr);
-    int64_t rtcNow = 0;
+    int64_t offsetMs = 0;
     clock_drift::Step st;
-    if (rtc_ds3231::readUnix(rtcNow)) {
-        st = clock_drift::step(rtcNow, now, ref);
-    } else {
-        st.write = true;  // DS3231 пуст или неверен — просто записать
+    switch (rtc_ds3231::readOffset(offsetMs)) {
+        case rtc_ds3231::Offset::Ok:
+            Serial.printf("DS3231: разница с точным временем %+lld мс\n", (long long)offsetMs);
+            st = clock_drift::step(offsetMs, now, ref);
+            break;
+        case rtc_ds3231::Offset::Invalid:
+            st.write = true;  // DS3231 пуст или неверен — просто записать
+            break;
+        case rtc_ds3231::Offset::Busy:
+            break;  // не измерили — ничего не меняем до следующей сверки
     }
     bool saved = false;
     if (st.write) {
         saved = rtc_ds3231::saveSystemTime();
-        if (saved) p.putLong64("ref", now);
+        if (saved) p.putLong64("ref2", time(nullptr));
     }
     if (!isnan(st.driftSPerDay)) {
         drift = st.driftSPerDay;
-        p.putFloat("drift", drift);
-        Serial.printf("DS3231: уход %+.1f с за сутки\n", drift);
+        rough = st.rough;
+        p.putFloat("drift2", drift);
+        p.putBool("rough", rough);
+        Serial.printf("DS3231: уход %+.2f с за сутки%s\n", drift, rough ? " (грубо, меньше недели)" : "");
         if (fabsf(drift) > clock_drift::WARN_S_PER_DAY) {
-            alerts::info(i18n::t("🕒 Часы DS3231 уходят на %+.1f с за сутки (норма меньше 0,2). "
-                                 "Проверь батарейку CR2032 или замени модуль.",
-                                 "🕒 The DS3231 clock drifts %+.1f s per day (normal is under 0.2). "
-                                 "Check the CR2032 battery or replace the module."),
-                         drift);
+            alerts::info("%s%+.1f%s", i18n::t("🕒 Часы DS3231 уходят на ", "🕒 The DS3231 clock drifts "), drift,
+                         rough ? i18n::t(" с за сутки (оценка грубая, замер меньше недели). "
+                                         "Проверь батарейку CR2032.",
+                                         " s per day (a rough estimate, measured for less than a week). "
+                                         "Check the CR2032 battery.")
+                               : i18n::t(" с за сутки (норма меньше 0,2). "
+                                         "Проверь батарейку CR2032 или замени модуль.",
+                                         " s per day (normal is under 0.2). "
+                                         "Check the CR2032 battery or replace the module."));
         }
     }
     p.end();
-    state::modify([&](state::Snapshot& s) { s.rtcDriftSPerDay = drift; });
+    state::modify([&](state::Snapshot& s) {
+        s.rtcDriftSPerDay = drift;
+        s.rtcDriftRough = rough;
+    });
     return saved;
 }
 
-// Одно задание расписания.
+// Одно задание расписания. Результат задания — код HTTP: 200 — данные
+// получены, иначе ошибка (0 — до запроса не дошло, меньше 0 — нет связи).
 struct Job {
     const char* name;
     uint32_t periodMs;
-    uint32_t nextMs = 0;  // когда запускать (millis)
+    uint32_t nextMs = 0;    // когда запускать (millis)
+    uint32_t fails = 0;     // ошибок подряд
+    bool loaded = false;    // хоть раз получилось
+    bool refused = false;   // сервер отказал по ключу или лимиту
     bool due(uint32_t now) const { return static_cast<int32_t>(now - nextMs) >= 0; }
-    void done(uint32_t now, bool ok) { nextMs = now + (ok ? periodMs : RETRY_MS); }
+    void done(uint32_t now, int code) {
+        const bool ok = code == HTTP_CODE_OK;
+        fails = ok ? 0 : fails + 1;
+        loaded = loaded || ok;
+        refused = request_budget::refusedByServer(code);
+        const uint32_t wait = request_budget::nextDelayMs(periodMs, fails, code);
+        nextMs = now + wait;
+        if (!ok) {
+            Serial.printf("Сеть: %s — ошибка %lu подряд, повтор через %lu мин\n", name, (unsigned long)fails,
+                          (unsigned long)(wait / 60000));
+        }
+    }
+    // Запустить сейчас, забыв прошлые ошибки (сменили ключ, нажали «обновить»).
+    void force(uint32_t now) {
+        nextMs = now;
+        fails = 0;
+        refused = false;
+    }
+    // Wi-Fi вернулся: торопимся, только если данных нет или была ошибка связи.
+    // Иначе при плохой сети каждое переподключение тратило бы лимит запросов.
+    void onReconnect(uint32_t now) {
+        if (!refused && (!loaded || fails > 0)) force(now);
+    }
 };
 
 static Job weatherJob{"погода", WEATHER_PERIOD_MS};
 static Job currencyJob{"курсы", CURRENCY_PERIOD_MS};
 static Job cryptoJob{"крипта", CRYPTO_PERIOD_MS};
+static Job fearJob{"страх/жадность", CRYPTO_INDEX_PERIOD_MS};
+static Job altJob{"альтсезон", CRYPTO_INDEX_PERIOD_MS};
 
 static void setNetError(const char* where, const char* text) {
     Serial.printf("Сеть: %s: %s\n", where, text);
@@ -99,8 +148,8 @@ static void setNetError(const char* where, const char* text) {
     });
 }
 
-// GET по HTTPS. Ответ — в body. extraHeader — например, ключ CoinMarketCap.
-static bool httpsGet(const char* url, String& body, const char* headerName = nullptr,
+// GET по HTTPS. Возвращает код HTTP (меньше 0 — нет связи). Ответ — в body. extraHeader — например, ключ CoinMarketCap.
+static int httpsGet(const char* url, String& body, const char* headerName = nullptr,
                      const char* headerValue = nullptr) {
     NetworkClientSecure client;
     client.useBuiltinCACertBundle();  // проверка сертификата сервера
@@ -108,7 +157,7 @@ static bool httpsGet(const char* url, String& body, const char* headerName = nul
     http.setTimeout(HTTP_TIMEOUT_MS);
     http.setConnectTimeout(HTTP_TIMEOUT_MS);
     if (!http.begin(client, url)) {
-        return false;
+        return -1;
     }
     http.addHeader("Accept", "application/json");
     if (headerName != nullptr) {
@@ -123,20 +172,23 @@ static bool httpsGet(const char* url, String& body, const char* headerName = nul
         body = code > 0 ? http.getString() : String();
         Serial.printf("HTTP %d за %lu мс\n", code, (unsigned long)dt);
         http.end();
-        return false;
+        return code;
     }
     body = http.getString();
     http.end();
     if (dt > 3000) {
         Serial.printf("Сеть: медленный ответ, %lu мс\n", (unsigned long)dt);
     }
-    return true;
+    return code;
 }
 
-static bool fetchWeather(const settings::Config& cfg) {
+// Ответ пришёл, но не разобрался: это тоже ошибка, хотя код и 200.
+static int failCode(int httpCode) { return httpCode == HTTP_CODE_OK ? 0 : httpCode; }
+
+static int fetchWeather(const settings::Config& cfg) {
     if (cfg.owmKey.length() == 0 || cfg.city.length() == 0) {
         setNetError("погода", "не задан ключ (set owm) или город (set city)");
-        return false;
+        return 0;
     }
     char city[96];
     net_data::urlEncode(cfg.city.c_str(), city, sizeof(city));
@@ -144,7 +196,7 @@ static bool fetchWeather(const settings::Config& cfg) {
     String url = String("https://api.openweathermap.org/data/2.5/weather?q=") + city +
                  "&units=metric&lang=" + (cfg.lang == "en" ? String("en") : String("ru")) + "&appid=" + cfg.owmKey;
     String body;
-    httpsGet(url.c_str(), body);
+    const int code = httpsGet(url.c_str(), body);
 
     net_data::Weather w;
     const char* err = nullptr;
@@ -152,7 +204,7 @@ static bool fetchWeather(const settings::Config& cfg) {
         // При ошибке сервер тоже присылает JSON с причиной («Invalid API key»,
         // «city not found») — parseWeather её достаёт.
         setNetError("погода", body.length() > 0 ? err : "нет ответа");
-        return false;
+        return failCode(code);
     }
     state::modify([&](state::Snapshot& s) {
         s.weather = w;
@@ -190,20 +242,21 @@ static bool fetchWeather(const settings::Config& cfg) {
             Serial.printf("Воздух на улице: %s\n", body.length() > 0 && err ? err : "нет ответа");
         }
     }
-    return true;
+    return HTTP_CODE_OK;
 }
 
-static bool fetchCurrency() {
+static int fetchCurrency() {
     String body;
-    if (!httpsGet("https://open.er-api.com/v6/latest/USD", body)) {
+    const int code = httpsGet("https://open.er-api.com/v6/latest/USD", body);
+    if (code != HTTP_CODE_OK) {
         setNetError("курсы", "нет ответа");
-        return false;
+        return code;
     }
     net_data::Currency c;
     const char* err = nullptr;
     if (!net_data::parseCurrency(body.c_str(), body.length(), c, &err)) {
         setNetError("курсы", err);
-        return false;
+        return 0;
     }
     state::modify([&](state::Snapshot& s) {
         s.currency = c;
@@ -211,48 +264,98 @@ static bool fetchCurrency() {
     });
     Serial.printf("Курсы: USD %.2f, EUR %.2f, RUB %.3f, CNY %.2f тенге\n", c.usdKzt, c.eurKzt,
                   c.rubKzt, c.cnyKzt);
-    return true;
+    return HTTP_CODE_OK;
 }
 
-static bool fetchCrypto(const settings::Config& cfg) {
+// --- CoinMarketCap: счётчик запросов -----------------------------------------------
+// У ключа месячный лимит. Счётчик хранится в NVS «cmc» и виден в «Об
+// устройстве» и /api/state: сразу заметно, если запросов стало слишком много.
+static request_budget::Counter s_cmc;
+
+// Дата по UTC, 0 — время ещё не известно.
+static uint32_t utcDate() {
+    const time_t now = time(nullptr);
+    if (now < 1735689600) return 0;
+    struct tm t;
+    gmtime_r(&now, &t);
+    return static_cast<uint32_t>((t.tm_year + 1900) * 10000 + (t.tm_mon + 1) * 100 + t.tm_mday);
+}
+
+static void showCmcCounter() {
+    state::modify([](state::Snapshot& s) {
+        s.cmcDay = s_cmc.day;
+        s.cmcMonth = s_cmc.month;
+    });
+}
+
+static void loadCmcCounter() {
+    Preferences p;
+    if (p.begin("cmc", true)) {
+        s_cmc.dayKey = p.getUInt("date", 0);
+        s_cmc.day = p.getUInt("day", 0);
+        s_cmc.month = p.getUInt("month", 0);
+        p.end();
+    }
+    showCmcCounter();
+}
+
+static int cmcGet(const settings::Config& cfg, const char* url, String& body) {
+    const int code = httpsGet(url, body, "X-CMC_PRO_API_KEY", cfg.cmcKey.c_str());
+    if (code <= 0) return code;  // до сервера не дошло — лимит не тронут
+    s_cmc.add(utcDate());
+    Preferences p;
+    if (p.begin("cmc", false)) {
+        p.putUInt("date", s_cmc.dayKey);
+        p.putUInt("day", s_cmc.day);
+        p.putUInt("month", s_cmc.month);
+        p.end();
+    }
+    showCmcCounter();
+    return code;
+}
+
+// Каждое задание начинает с прошлых значений: обновляется только своё поле,
+// остальное не пропадает. Crypto меняет только эта задача, гонки нет.
+static int fetchCrypto(const settings::Config& cfg) {
     if (cfg.cmcKey.length() == 0) {
         setNetError("крипта", "не задан ключ CoinMarketCap (set cmc)");
-        return false;
+        return 0;
     }
-    // Начинаем с прошлых значений: если один из трёх запросов не прошёл,
-    // остальное всё равно обновится, а не пропадёт.
     net_data::Crypto c = state::get().crypto;
-    const char* key = cfg.cmcKey.c_str();
     const char* err = nullptr;
     String body;
-
-    String url = String("https://pro-api.coinmarketcap.com/v3/cryptocurrency/quotes/latest?id=") +
-                 net_data::coinIdList() + "&convert=USD";
-    httpsGet(url.c_str(), body, "X-CMC_PRO_API_KEY", key);
-    const bool pricesOk = net_data::parseCryptoQuotes(body.c_str(), body.length(), c, &err);
-    if (!pricesOk) setNetError("крипта, цены", err);
-
-    httpsGet("https://pro-api.coinmarketcap.com/v3/fear-and-greed/latest", body,
-             "X-CMC_PRO_API_KEY", key);
-    if (!net_data::parseFearGreed(body.c_str(), body.length(), c, &err)) {
-        setNetError("крипта, страх/жадность", err);
+    const String url = String("https://pro-api.coinmarketcap.com/v3/cryptocurrency/quotes/latest?id=") +
+                       net_data::coinIdList() + "&convert=USD";
+    const int code = cmcGet(cfg, url.c_str(), body);
+    if (!net_data::parseCryptoQuotes(body.c_str(), body.length(), c, &err)) {
+        setNetError("крипта, цены", err);
+        return failCode(code);
     }
-
-    httpsGet("https://pro-api.coinmarketcap.com/v1/altcoin-season-index/latest", body,
-             "X-CMC_PRO_API_KEY", key);
-    if (!net_data::parseAltcoinIndex(body.c_str(), body.length(), c, &err)) {
-        setNetError("крипта, альтсезон", err);
-    }
-
     state::modify([&](state::Snapshot& s) {
         s.crypto = c;
-        if (pricesOk) s.cryptoAtMs = millis();
+        s.cryptoAtMs = millis();
     });
-    if (pricesOk) {
-        Serial.printf("Крипта: BTC %.0f $ (%+.1f%%), страх/жадность %d, альтсезон %d\n",
-                      c.coins[0].priceUsd, c.coins[0].change24hPct, c.fearGreed, c.altcoinIndex);
+    Serial.printf("Крипта: BTC %.0f $ (%+.1f%%), запросов к CoinMarketCap: %lu за сутки, %lu за месяц\n",
+                  c.coins[0].priceUsd, c.coins[0].change24hPct, (unsigned long)s_cmc.day,
+                  (unsigned long)s_cmc.month);
+    return HTTP_CODE_OK;
+}
+
+// Индекс страха/жадности или альтсезона: запросы одинаковые, разбор разный.
+static int fetchCryptoIndex(const settings::Config& cfg, const char* what, const char* url,
+                            bool (*parse)(const char*, size_t, net_data::Crypto&, const char**)) {
+    if (cfg.cmcKey.length() == 0) return 0;  // об этом уже сказало задание цен
+    net_data::Crypto c = state::get().crypto;
+    const char* err = nullptr;
+    String body;
+    const int code = cmcGet(cfg, url, body);
+    if (!parse(body.c_str(), body.length(), c, &err)) {
+        setNetError(what, err);
+        return failCode(code);
     }
-    return pricesOk;
+    state::modify([&](state::Snapshot& s) { s.crypto = c; });
+    Serial.printf("Крипта: страх/жадность %d, альтсезон %d\n", c.fearGreed, c.altcoinIndex);
+    return HTTP_CODE_OK;
 }
 
 // --- Точка доступа для первой настройки ------------------------------------------
@@ -313,6 +416,7 @@ static void taskBody(void*) {
     // и (позже) голосовой поток приходят с задержками.
     WiFi.setSleep(false);
 
+    loadCmcCounter();
     settings::Config cfg = settings::get();
     uint32_t cfgVersion = settings::version();
     startWifi(cfg);
@@ -345,6 +449,10 @@ static void taskBody(void*) {
             // (громкость и прочее сюда не относятся).
             if (fresh.city != oldCity || fresh.owmKey != oldOwm || fresh.cmcKey != oldCmc) {
                 s_refreshRequested = true;
+            }
+            if (fresh.cmcKey != oldCmc) {
+                fearJob.force(now);
+                altJob.force(now);
             }
         }
 
@@ -384,8 +492,8 @@ static void taskBody(void*) {
                 // Время из интернета. Пояс — из настроек (TZ).
                 configTzTime(cfg.tz.c_str(), "pool.ntp.org", "time.google.com");
             }
-            // После (пере)подключения — сразу всё обновить.
-            weatherJob.nextMs = currencyJob.nextMs = cryptoJob.nextMs = now;
+            // После (пере)подключения — сразу то, чего ещё нет или что не удалось.
+            for (Job* j : {&weatherJob, &currencyJob, &cryptoJob, &fearJob, &altJob}) j->onReconnect(now);
         }
 
         if (s_timeSyncedEvent) {
@@ -397,7 +505,8 @@ static void taskBody(void*) {
 
         if (s_refreshRequested) {
             s_refreshRequested = false;
-            weatherJob.nextMs = currencyJob.nextMs = cryptoJob.nextMs = now;
+            // Индексы крипты не торопим: они меняются раз в сутки.
+            for (Job* j : {&weatherJob, &currencyJob, &cryptoJob}) j->force(now);
         }
 
         // Не больше одного задания за проход: между ними задача успевает
@@ -408,6 +517,14 @@ static void taskBody(void*) {
             currencyJob.done(now, fetchCurrency());
         } else if (cryptoJob.due(now)) {
             cryptoJob.done(now, fetchCrypto(cfg));
+        } else if (fearJob.due(now)) {
+            fearJob.done(now, fetchCryptoIndex(cfg, "крипта, страх/жадность",
+                                               "https://pro-api.coinmarketcap.com/v3/fear-and-greed/latest",
+                                               net_data::parseFearGreed));
+        } else if (altJob.due(now)) {
+            altJob.done(now, fetchCryptoIndex(cfg, "крипта, альтсезон",
+                                              "https://pro-api.coinmarketcap.com/v1/altcoin-season-index/latest",
+                                              net_data::parseAltcoinIndex));
         }
     }
 }

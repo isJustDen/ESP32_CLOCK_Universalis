@@ -108,3 +108,22 @@ curl http://localhost:8765/
 | `AEGIS_PIPER_VOICE_EN` | voices/en_US-lessac-medium.onnx | английский голос (для часов с `lang en`) |
 | `AEGIS_LLM` | 0 | 1 — свободные вопросы через Claude |
 | `AEGIS_LLM_MODEL` | claude-opus-5-5 | модель Claude |
+
+## HTTPS (только если сервер вне домашней сети)
+
+В домашней сети хватает `http://`. Если сервер стоит в другом месте, нужен `https://`:
+иначе запись голоса и ключ `X-Key` видны по дороге.
+
+1. Сделай сертификат на свой адрес (подставь имя или IP сервера; для IP — `IP:1.2.3.4`):
+
+   ```
+   openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -keyout key.pem -out cert.pem -subj "/CN=aegis" -addext "subjectAltName=DNS:voice.example.com"
+   ```
+
+2. В `.env`: `AEGIS_TLS_CERT=cert.pem` и `AEGIS_TLS_KEY=key.pem`. Файл `key.pem` никому не давай и в git не клади.
+3. На часах: `voice` = `https://voice.example.com:8765`, а в поле «Сертификат сервера голоса»
+   (`vca`) на странице настроек вставь весь текст `cert.pem`. Если сертификат обычный
+   (Let's Encrypt), поле оставь пустым.
+
+Запрос с записью и ключом часы отправляют только серверу с этим сертификатом. Звук ответа
+скачивает библиотека плеера: он зашифрован, но сертификат она не проверяет.

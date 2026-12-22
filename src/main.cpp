@@ -62,6 +62,7 @@
 #include "services/voice.h"
 #include "services/web_server.h"
 #include "services/reminders.h"
+#include "services/rollback.h"
 #include "ui/lvgl_port.h"
 #include "ui/app.h"
 
@@ -81,6 +82,7 @@ void setup() {
     settings::begin();  // Wi-Fi, ключи, часовой пояс из NVS
     alerts::begin();    // очередь тревог для Telegram
     crash_report::check();  // упали в прошлый раз — сообщить в Telegram
+    rollback::check();      // новая прошивка не заработала — тоже сообщить
 
     const bool i2cOk = i2c_bus::begin();
     if (i2cOk) {
@@ -119,5 +121,6 @@ void loop() {
     // Вся работа — в задачах. Здесь только команды из монитора порта.
     // 20 мс: набранная строка выполняется сразу, а ядро почти свободно.
     serial_console::poll();
+    rollback::poll();  // новая прошивка проработала нормально — оставить её
     vTaskDelay(pdMS_TO_TICKS(20));
 }
